@@ -2,6 +2,7 @@ import pytest
 
 import matching
 import passport
+import seed
 
 
 @pytest.mark.parametrize("stage", passport.STAGES)
@@ -49,14 +50,16 @@ def test_patient_can_view_only_self():
     assert not passport.can_view({"role": "patient", "patient_id": 1}, {"id": 2})
 
 
-def test_matching_marys_are_lookalikes_not_duplicates():
-    a = {"id": 2, "full_name": "Mary Wanjiku", "dob": "1984-03-12", "phone": "0700 000 102", "village": "Kiambu"}
-    b = {"id": 3, "full_name": "Mary Wanjiku", "dob": "1991-07-30", "phone": "0700 000 103", "village": "Nyeri"}
+def test_hero_pair_are_lookalikes_not_duplicates():
+    a = {"id": 1, "first_name": "Mohammed", "middle_name": "Ahmed", "last_name": "HASSAN",
+         "dob": "1972-03-14", "phone": "0712000431"}
+    b = {"id": 2, "first_name": "Mohamed", "middle_name": "Ahmed", "last_name": "ALI",
+         "dob": "1965-11-02", "phone": "0722000118"}
     assert matching.possible_duplicates([a, b]) == []
-    assert matching.look_alikes(a, [a, b]) == [b]
+    assert matching.lookalikes_for(a, [a, b])
 
 
-def test_matching_name_order_and_phone_format():
-    a = {"id": 7, "full_name": "Peter Otieno", "dob": "1979-01-05", "phone": "0700 000 107", "village": "Siaya"}
-    b = {"id": 8, "full_name": "Otieno Peter", "dob": "1979-01-05", "phone": "0700-000-107", "village": "Siaya"}
-    assert len(matching.possible_duplicates([a, b])) == 1
+def test_matching_accuracy_floor_on_seed(conn):
+    acc = seed.accuracy(conn)
+    assert acc["dup_recall"] >= 0.85
+    assert acc["look_recall"] >= 0.9

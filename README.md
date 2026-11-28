@@ -10,17 +10,16 @@
 
 ## Judge quick check
 
-Five minutes, one laptop, no internet. Start the app (see [Quick start](#quick-start)), then open `http://localhost:5000`. Every demo PIN is `1234`.
+Five minutes, one laptop, no internet. Start the app (see [Quick start](#quick-start)), then open `http://localhost:5000`.
 
-1. **Sign in as the nurse.** Choose `Nurse Akinyi (demo) (nurse)`, PIN `1234`. You land on the Care loop page.
-2. **Scan the Mary Wanjiku wristband.** Open `Scan wristband` and paste `ORAVI:5ed9404b57c650b9223d` (a scanner types this for you on a ward).
-   *Look for:* a red **Look-alike warning** naming the other Mary Wanjiku (`ORV-00302`, born 1991-07-30). The two records stay separate. The medication round shows **Paracetamol 1 g oral, due, not recorded**.
+1. **Sign in as the nurse.** Choose `Nurse Wairimu (nurse)`, PIN `1111`. You land on the Care loop page.
+2. **Scan the Mohammed Ahmed HASSAN wristband.** Open `Scan wristband` and type `GNR-000107` (or paste `http://localhost:5000/p/GNR-000107`). A handheld scanner types the hospital ID or the URL and presses Enter.
+   *Look for:* a red **Look-alike warning** naming Mohamed Ahmed ALI (`GNR-000112`, Ward W1 bed 12). The two records stay separate. The medication round shows **Ceftriaxone 1 g IV, due, not recorded**.
 3. **Run the Care Loop check.** Open `Care loop` and press **Run Care Loop check**.
    *Look for:* seven rule tiles, each with a count of at least 1: medication not recorded, result overdue, result not reviewed, discharged without a follow-up, missed appointment, worsening symptoms, possible duplicate identity.
-4. **Resolve one gap.** Press **Open gap** on the Paracetamol row, choose *Resolve with outcome*, type a note, tick the confirmation box and press **Resolve**.
-   *Look for:* "Saved and written to the audit log". Open `Audit log` and see `gap_resolve` with your note at the top.
-   *Alternative:* go back to the passport and press **Record given**. The reconciler closes the gap by itself (`gap_auto_closed`).
-5. **Watch the passport change stage.** Sign out. Sign in as `Jane Mwangi (demo patient)`. You see *Your hospital stay*. Sign out, sign in as `Dr Omondi`, open Jane (`ORAVI:77b575b5e0cf66201934`), write a discharge care plan, tick and press **Discharge patient**. Sign in as the patient again.
+4. **Resolve one gap.** Press **Open gap** on the Ceftriaxone row, choose *Resolve with outcome*, type a note, tick the confirmation box and press **Resolve**.
+   *Look for:* "Saved and written to the audit log". Open `Audit log` and see `gap_resolve` with your note. Recording the dose instead writes the brief action `give_dose` and the reconciler closes the gap (`gap_auto_closed`).
+5. **Watch the passport change stage.** Sign out. Sign in as `Jane Wambui Njeri (demo patient)`, PIN `7777`. You see *Your hospital stay*. Sign out, sign in as `Dr Mutua`, PIN `4444`, open Jane (`GNR-002810` or `/p/GNR-002810`), write a discharge care plan, tick and press **Discharge patient**. Sign in as the patient again.
    *Look for:* the stage strip now highlights **At home after discharge**, with a plain-language care plan and a **How are you feeling today?** check-in. Answer *Worse*, then sign in as the doctor: a new high-severity gap *Patient reports feeling worse* appears.
 
 Want to see time pass? **Advance clock 4 hours** moves the demo clock and the reconciler opens new gaps (for example, Jane discharged without a follow-up).
@@ -38,7 +37,7 @@ Oravi does not replace the EHR. It is a coordination layer that turns each expec
 
 ## Demo story
 
-Two patients called Mary Wanjiku are on the wards. They get distinct passports and are never merged. The nurse scans one wristband, sees a look-alike warning, and sees that a dose was not recorded. The doctor ordered a full blood count that the lab has not returned. Another result is flagged abnormal and has not been reviewed. John Kamau went home yesterday with no follow-up. Grace Achieng missed her clinic review, so Oravi drafts (and does not send) an outreach message. Samuel Mutua checked in from home feeling worse. Peter Otieno appears to be registered twice as "Otieno Peter". The Care Loop dashboard shows all of this on one screen, ranked by severity and age.
+Two patients with similar names, Mohammed Ahmed HASSAN (`GNR-000107`) and Mohamed Ahmed ALI (`GNR-000112`), are both on Ward 1. They get distinct passports and are never merged. The nurse scans the HASSAN wristband, sees a look-alike warning, and sees that Ceftriaxone was not recorded. The laboratory has not returned his full blood count. ALI has an abnormal HbA1c that the doctor has not reviewed, and a due insulin dose that is also unrecorded. Joseph Kariuki Njoroge went home yesterday with no follow-up. Lydia Atieno Were missed her clinic review, so Oravi drafts (and does not send) an outreach message. Samuel Mutua Kyalo checked in from home feeling worse. Eight planted duplicate pairs (including Mohamed Abdi Osman / Mohammed Abdi Osman) are flagged for records staff and are never merged. The Care Loop dashboard shows all of this on one screen, ranked by severity and age.
 
 ## Features
 
@@ -82,28 +81,31 @@ A patient can open only their own passport. Look-alike names trigger a warning a
 ```mermaid
 flowchart LR
   subgraph Ward[Closed hospital network]
-    T[Tablet or ward PC browser] -->|scan ORAVI:token| A[app.py<br/>Flask routes]
+    T[Tablet or ward PC browser] -->|scan /p/hospital_id| A[app.py<br/>Flask routes]
   end
   A -->|role and stage| P[passport.py<br/>sections role x stage]
   A -->|on load and button| R[care_loop.py<br/>derive + apply]
   CLI[reconcile.py] --> R
-  R -->|identity rule| M[matching.py<br/>flag, never merge]
-  R --> DB[(instance/oravi.db<br/>schema.sql)]
+  R -->|identity rule| M[matching.py<br/>brief section 6, flag never merge]
+  R --> DB[(oravi.db)]
   A --> DB
-  A --> AU[audit_log table<br/>db.audit]
-  S[seed.py<br/>synthetic data + demo clock] --> DB
+  FROZEN[schema.sql<br/>frozen brief section 5] --> DB
+  ADD[schema_care_loop.sql<br/>additive Care Loop tables] --> DB
+  A --> AU[audit table<br/>db.audit]
+  S[seed.py<br/>hero pair, traps, demo clock] --> DB
   A --> TPL[templates/*.html<br/>static/style.css]
 ```
 
 | File | Job |
 |---|---|
 | `app.py` | Flask app factory, routes, role checks, audit on every view and action |
-| `care_loop.py` | The seven rules. `derive()` is pure (snapshot and `now` in, expectations and gaps out). `apply()` writes and auto-closes. `act()` handles staff actions |
+| `care_loop.py` | The seven rules. `derive()` is pure (snapshot and `now` in, expectations and gaps out). `apply()` writes and auto-closes, and upserts frozen `flags`. `act()` handles staff actions |
 | `passport.py` | Role and stage matrix for the dynamic passport, `can_view()` |
-| `matching.py` | Explainable duplicate scoring and look-alike detection |
-| `db.py` | SQLite connection, demo clock (`ORAVI_NOW` or settings table), audit helper |
-| `schema.sql` | Core tables plus new Care Loop tables: `expectations`, `care_gaps`, `followups`, `checkins`, `outreach_tasks`, `encounters`, `audit_log` |
-| `seed.py` | Synthetic patients that trigger every rule, fixed demo clock 2026-11-29 08:30 |
+| `matching.py` | Brief section 6 matcher (`compare`, `lookalikes_for`, `all_pairs`, `search`). Flags only, never merges |
+| `db.py` | SQLite connection, demo clock (`ORAVI_NOW` or settings table), `audit()` into the frozen `audit` table, care-stage helper derived from `admissions` |
+| `schema.sql` | Frozen copy of brief section 5. Do not alter |
+| `schema_care_loop.sql` | Additive tables only (see [Merging into oravi-app](#merging-into-oravi-app)) |
+| `seed.py` | Hero pair, 12 look-alike pairs, 8 duplicate pairs, plus Care Loop patients that trigger every rule. Demo clock 2026-11-29 08:30:00 |
 | `reconcile.py` | Command-line reconciler |
 
 ### Routes
@@ -111,12 +113,13 @@ flowchart LR
 | Route | Who | Purpose |
 |---|---|---|
 | `GET/POST /login`, `POST /logout` | all | demo sign-in |
-| `GET/POST /scan` | staff | wristband code to passport |
-| `GET /p/<token>` | staff, own patient | dynamic passport |
-| `GET /qr/<token>.svg` | signed in | offline QR (python `qrcode`, SVG) |
+| `GET/POST /scan` | staff | wristband or hospital ID to passport |
+| `GET /p/<hospital_id>` | staff, own patient | dynamic passport (also accepts an opaque token). Writes audit `scan` and `view_patient` |
+| `GET /patient/<hospital_id>` | staff, own patient | same passport, so oravi-app card links work in this demo |
+| `GET /qr/<hospital_id>.svg` | signed in | offline QR (python `qrcode`, SVG). Encodes `{ORAVI_BASE_URL}/p/<hospital_id>` |
 | `GET /care-loop`, `POST /care-loop/run` | staff | radar dashboard and reconciler |
 | `GET/POST /gaps/<id>` | staff (owner, doctor, coordinator act) | gap detail, outreach draft, actions, trail |
-| `POST /meds/<id>/administer` | nurse | record a dose |
+| `POST /meds/<id>/administer` | nurse | record a dose (writes frozen `confirmations` + `med_given`, audit `give_dose`) |
 | `POST /results/<id>/review` | doctor | acknowledge a result |
 | `POST /patient/<id>/stage` | doctor | discharge or record return |
 | `POST /patient/<id>/followup` | coordinator, doctor | schedule follow-up |
@@ -126,7 +129,7 @@ flowchart LR
 
 ## Quick start
 
-Python 3.10 or newer. No internet is needed after installing the three packages in `requirements.txt` (copy a wheel folder on a USB stick if the PC is offline: `pip download -r requirements.txt -d wheels`, then `pip install --no-index --find-links wheels -r requirements.txt`).
+Python 3.10 or newer. No internet is needed after installing the packages in `requirements.txt` (`flask`, `qrcode`, `rapidfuzz`, `jellyfish`, `waitress`, `pytest`) (copy a wheel folder on a USB stick if the PC is offline: `pip download -r requirements.txt -d wheels`, then `pip install --no-index --find-links wheels -r requirements.txt`).
 
 **Windows (PowerShell)**
 
@@ -156,25 +159,26 @@ Open `http://localhost:5000`. Run `python reconcile.py` at any time to print the
 
 ## Roles and demo logins
 
-All PINs are `1234`. Every account is fictional.
+Every account is fictional. Frozen staff (brief section 7) use the brief PINs. Lab, coordinator and patient accounts live in the additive `care_loop_staff` table, because `staff.role` only allows `nurse`, `records` and `doctor`.
 
-| Username | Role | Try this |
-|---|---|---|
-| `nurse.akinyi` | nurse | scan Mary Wanjiku, record a dose |
-| `dr.omondi` | doctor | acknowledge a result, discharge Jane, handle the worsening check-in |
-| `lab.wafula` | lab | see only test orders and specimen identifiers |
-| `records.njeri` | records | reconcile the Peter Otieno pair |
-| `coord.chebet` | coordinator | book follow-ups, read the outreach draft |
-| `patient.jane` | patient | own passport only, check in after discharge |
+| Account | Role | PIN | Try this |
+|---|---|---|---|
+| Nurse Wairimu | nurse | 1111 | scan `GNR-000107`, record Ceftriaxone |
+| Nurse Odhiambo | nurse | 2222 | second nurse on the ward |
+| Records Officer Patel | records | 3333 | reconcile planted duplicate flags |
+| Dr Mutua | doctor | 4444 | acknowledge HbA1c, discharge Jane, handle the worsening check-in |
+| Lab Wafula | lab | 5555 | see only test orders and specimen identifiers |
+| Coordinator Chebet | coordinator | 6666 | book follow-ups, read the outreach draft |
+| Jane Wambui Njeri | patient | 7777 | own passport only (`GNR-002810`), check in after discharge |
 
-Wristband codes for the seeded patients are listed on the `Patients` page.
+Wristband codes for the seeded patients are listed on the `Patients` page. The hero wristband is `GNR-000107` (URL `/p/GNR-000107`).
 
 ## Data and privacy
 
 - **Synthetic data only.** Names, dates, phone numbers (`0700 000 xxx`) and results are invented. Do not enter real patient data into this demo.
-- **The QR code carries no medical data.** It holds an opaque token; information is fetched only after a signed-in user with the right role asks for it.
+- **The QR code carries no medical data.** The team default QR encodes only `{ORAVI_BASE_URL}/p/<hospital_id>`. Information is fetched only after a signed-in user with the right role asks for it. An opaque token is also stored in `passport_tokens` and is accepted at scan time, as a privacy improvement for later (a hospital ID in a URL can be guessed or reused if a wristband is discarded).
 - **Role-based access** on every route; a patient can see only their own passport. Denied attempts are audited.
-- **Audit everything.** Every sign-in, scan, passport view (with the sections shown), gap view, action and reconciler change is written to `audit_log`.
+- **Audit everything.** Every sign-in, scan, passport view (with the sections shown), gap view, action and reconciler change is written to the frozen `audit` table.
 - **Never merge.** Possible duplicates are flagged for records staff. Oravi does not change or join identities.
 - **No messages are sent.** Missed-appointment outreach is a draft that contains no medical details.
 - **No cloud calls.** The app makes no network requests. No Claude API or other AI call is included in this build; if one is added later it must be optional, off by default, behind an environment flag, and must never receive real patient data.
@@ -187,7 +191,7 @@ pip install pytest
 python -m pytest -q
 ```
 
-52 tests cover each of the seven rules (opening, ownership, severity, auto-close), the purity of `derive()`, staff actions (confirmation, required notes, role limits, reschedule and reopen, escalation), every role and stage of the passport, matching (the two Mary Wanjiku records are look-alikes and not duplicates; name order and phone format do not hide a duplicate), and the routes end to end with the Flask test client (look-alike warning, audit entries, patient isolation, discharge changing the passport, a worsening check-in opening a gap).
+64 tests cover each of the seven rules (opening, ownership, severity, auto-close), the purity of `derive()`, staff actions (confirmation, required notes, role limits, reschedule and reopen, escalation), every role and stage of the passport, the brief matching cases (hero look-alikes, planted duplicates, twins, mother and baby, common-surname rule, day-month swap), the accuracy floor on the seeded traps (duplicate recall 1.00, look-alike recall 1.00 in this seed), and the routes end to end with the Flask test client (look-alike warning on `/p/GNR-000107`, audit names `scan` / `view_patient` / `give_dose`, patient isolation, discharge changing the passport, a worsening check-in opening a gap).
 
 ## Limitations and next steps
 
@@ -195,12 +199,46 @@ Honest list. Nothing here has clinical validation.
 
 - TODO: timing thresholds in `care_loop.py` are placeholders and need clinical sign-off per ward.
 - TODO: demo PIN sign-in only. A pilot needs real accounts, hashed credentials, session timeouts and HTTPS on the LAN.
-- TODO: align table and column names with the frozen oravi-app schema and its `matching.py` before merging. This repo adds new tables and does not alter shared ones, but the overlap was not checked line by line.
+- TODO: this demo seeds 44 synthetic patients (all planted traps plus Care Loop extras), not the brief's 300-patient mix. Re-run or extend `seed.py` when merging if the accuracy page needs the larger set.
+- TODO: `/p/<hospital_id>` shows the passport directly in this demo. In oravi-app it should keep storing `session["scanned"]` and redirect to the one-card summary; attach the passport as a linked view (see merging notes below).
+- TODO: recording a dose in this demo writes a confirmation row automatically so the frozen `med_given.confirmation_id` FK is satisfied. Use the identity-confirm and dose-gate flow in oravi-app before going live.
 - TODO: medication dual verification (scan patient, then scan medication) and the clinical language engine (CBC and FBC mapping) are out of scope here.
 - TODO: patient check-ins are web only. SMS or USSD needs a gateway and consent flow; outreach stays a draft.
 - TODO: notifications are dashboard items. There is no paging or push.
 - TODO: rescheduled gaps reopen only when the reconciler runs.
 - Not built on purpose: journey replay, intelligent handover, offline sync, cross-hospital passport, contradiction detection beyond the duplicate rule.
+
+
+## Merging into oravi-app
+
+This repo is meant to be copied into the team oravi-app, not to replace the ward list, search, registration, flags queue, accuracy page, wristband print-out or dose gate.
+
+**Do not copy `schema.sql` over a frozen file that already matches brief section 5.** If oravi-app already has that file, leave it alone. Copy `schema_care_loop.sql` and run it on the existing database (every statement is `CREATE TABLE IF NOT EXISTS`).
+
+**New tables to add** (`schema_care_loop.sql`): `settings`, `passport_tokens`, `care_loop_staff`, `discharge_plans`, `test_results`, `test_reviews`, `followups`, `checkins`, `expectations`, `care_gaps`, `outreach_tasks`.
+
+**Frozen tables used as-is, not altered:** `staff`, `patients`, `admissions`, `allergies`, `diagnoses`, `med_orders`, `confirmations`, `med_given`, `tests`, `flags`, `audit`, `ground_truth`.
+
+**Files to copy:** `care_loop.py`, `passport.py`, `reconcile.py`, `schema_care_loop.sql`, `templates/care_loop.html`, `templates/gap.html`, `templates/passport.html` (or fold those sections into the existing card), and the Care Loop tests under `tests/`. Merge `matching.py` only if oravi-app does not already implement brief section 6; the signatures here follow the brief. Merge `db.py` helpers (`audit`, demo clock, `care_stage`) carefully. Extend `app.py` with the Care Loop routes rather than replacing login, ward, scan, search or the dose gate.
+
+**Routes to add (or hook):**
+
+| Route | Notes when merging |
+|---|---|
+| `GET /care-loop`, `POST /care-loop/run` | New |
+| `GET/POST /gaps/<id>` | New |
+| `GET /p/<hospital_id>` | Already in oravi-app as scan-then-redirect. Keep that behaviour. After the redirect, link to the passport or render Care Loop sections on the card |
+| `GET /patient/<hospital_id>` | Already the one-card summary. Do not replace it with this demo's alias |
+| `GET /qr/<hospital_id>.svg` | Already in the wristband route; keep encoding `{ORAVI_BASE_URL}/p/<hospital_id>` |
+| `POST /meds/<id>/administer` | Prefer the existing `POST /patient/<hid>/give/<order_id>` dose gate |
+| `POST /results/<id>/review`, `POST /patient/<id>/stage`, `POST /patient/<id>/followup`, `POST /checkin` | New, additive |
+| `POST /clock/advance` | Demo only |
+
+**Passport token trade-off.** The team decision is that the wristband QR and `/p/<hospital_id>` use the hospital ID, so a camera app can open the card with no extra software. That identifier is stable and guessable. `passport_tokens` is an optional opaque identifier (the QR would then encode a random token, not the hospital ID). Use it later if discarded wristbands or printed IDs become a concern. This demo accepts both.
+
+**Care stage** is derived from `admissions` (open stay = admitted; all stays closed = discharged; a previous closed stay plus an open stay = returned). No column is added to `patients`.
+
+**Audit.** Reuse the brief action names where they exist: `login`, `logout`, `scan`, `view_patient`, `give_dose`, `flag_review`. Care Loop-only actions (`gap_opened`, `gap_resolve`, `reconciler_run`, `checkin_submitted`, and others) are extra values in the same `audit.action` text column, which has no CHECK constraint.
 
 ## Licence
 

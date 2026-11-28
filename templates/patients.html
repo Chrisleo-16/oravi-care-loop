@@ -4,15 +4,14 @@
 <h1>Patients</h1>
 <p class="muted">Synthetic records. Opening a passport here is the same as scanning the wristband, and it is audited.</p>
 <div class="tablewrap"><table>
-<thead><tr><th>Name</th><th>MRN</th><th>Date of birth</th><th>Village</th><th>Location</th><th>Care stage</th><th>Wristband code</th><th></th></tr></thead>
+<thead><tr><th>Name</th><th>Hospital ID</th><th>Date of birth</th><th>Phone</th><th>Location</th><th>Care stage</th><th></th></tr></thead>
 <tbody>
 {% for p in patients %}
 <tr>
-  <td>{{ p.full_name }}</td><td>{{ p.mrn }}</td><td>{{ p.dob }}</td><td>{{ p.village }}</td>
+  <td>{{ p.full_name }}</td><td>{{ p.hospital_id }}</td><td>{{ p.dob }}</td><td>{{ p.phone }}</td>
   <td>{{ (p.ward ~ ' · bed ' ~ p.bed) if p.ward else 'Not on a ward' }}</td>
   <td><span class="stage {{ p.care_stage }}">{{ STAGE_LABEL[p.care_stage] }}</span></td>
-  <td><code>ORAVI:{{ p.passport_token }}</code></td>
-  <td><a class="btn small" href="{{ url_for('passport_view', token=p.passport_token) }}">Open passport</a></td>
+  <td><a class="btn small" href="{{ url_for('passport_view', code=p.hospital_id) }}">Open passport</a></td>
 </tr>
 {% endfor %}
 </tbody></table></div>

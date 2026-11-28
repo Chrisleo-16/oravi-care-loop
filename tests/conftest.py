@@ -30,5 +30,17 @@ def client(dbpath):
     return app.test_client()
 
 
-def login(client, username):
-    return client.post("/login", data={"username": username, "pin": "1234"}, follow_redirects=False)
+def login(client, who, pin):
+    return client.post("/login", data={"who": who, "pin": pin}, follow_redirects=False)
+
+
+def login_nurse(client):
+    return login(client, "1", "1111")
+
+
+def login_doctor(client):
+    return login(client, "4", "4444")
+
+
+def login_patient(client):
+    return login(client, "c:103", "7777")

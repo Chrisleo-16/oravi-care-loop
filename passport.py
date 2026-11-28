@@ -1,7 +1,8 @@
 """Dynamic patient passport: what is shown depends on care stage and role.
 
-The QR code holds only the opaque passport token. All content is fetched
-server-side after the viewer signs in, and is filtered here.
+Default route: /p/<hospital_id> (team decision; the QR encodes this URL).
+An opaque token is also issued (passport_tokens) as a privacy improvement for later.
+All content is fetched server-side after the viewer signs in, and is filtered here.
 """
 STAGES = ("admitted", "discharged", "returned")
 ROLES = ("nurse", "doctor", "lab", "records", "coordinator", "patient")

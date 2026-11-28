@@ -1,19 +1,19 @@
 {% extends "base.html" %}
-{% block title %}Passport {{ p.mrn }} · Oravi{% endblock %}
+{% block title %}Passport {{ p.hospital_id }} · Oravi{% endblock %}
 {% block content %}
 {% set role = user.role %}
 <section class="passport">
   <div class="phead">
     <div>
-      <p class="eyebrow">Oravi · digital patient passport · {{ p.mrn }}</p>
+      <p class="eyebrow">Oravi · digital patient passport · {{ p.hospital_id }}</p>
       <h1>{{ p.full_name }}</h1>
-      <p class="muted">Born {{ p.dob }} · {{ p.village }}{% if p.ward %} · {{ p.ward }}, bed {{ p.bed }}{% endif %}</p>
+      <p class="muted">Born {{ p.dob }}{% if p.phone %} · {{ p.phone }}{% endif %}{% if p.ward %} · {{ p.ward }}, bed {{ p.bed }}{% endif %}</p>
       <p><span class="stage {{ p.care_stage }}">{{ STAGE_LABEL[p.care_stage] }}</span>
          <span class="muted small">View for role: {{ role }}</span></p>
     </div>
     <figure class="qr">
-      <img src="{{ url_for('qr_svg', token=p.passport_token) }}" alt="Wristband QR code. It holds only an opaque identifier." width="132" height="132">
-      <figcaption>Opaque identifier only. No medical data in the code.</figcaption>
+      <img src="{{ url_for('qr_svg', code=p.hospital_id) }}" alt="Wristband QR code. It holds only the hospital ID URL." width="132" height="132">
+      <figcaption>QR encodes /p/{{ p.hospital_id }} only. No medical data in the code.</figcaption>
     </figure>
   </div>
   <ol class="journey" aria-label="Care stage">
@@ -24,9 +24,9 @@
 
 {% if look %}
 <div class="flash error" role="alert">
-  <strong>Look-alike warning.</strong> {{ look|length }} other patient{{ 's' if look|length > 1 }} with the same name:
-  {% for o in look %}{{ o.mrn }} (born {{ o.dob }}, {{ o.village }}){{ ', ' if not loop.last }}{% endfor %}.
-  Confirm the full name, date of birth and MRN on the wristband before any care action.
+  <strong>Look-alike warning.</strong> {{ look|length }} other patient{{ 's' if look|length > 1 }} with a similar name:
+  {% for o in look %}{{ o.hospital_id }} {{ o.full_name }} (born {{ o.dob }}{% if o.ward %}, {{ o.ward }} bed {{ o.bed }}{% endif %}){{ ', ' if not loop.last }}{% endfor %}.
+  Confirm the full name, date of birth and hospital ID on the wristband before any care action.
 </div>
 {% endif %}
 
@@ -41,10 +41,10 @@
     <p class="muted small">Verify patient identifiers, medication, prescription, dose, route and timing before administration.</p>
     <div class="tablewrap"><table><thead><tr><th>Medication</th><th>Dose and route</th><th>Scheduled</th><th>Status</th><th></th></tr></thead><tbody>
     {% for m in d.meds %}<tr>
-      <td>{{ m.drug }}</td><td>{{ m.dose }} {{ m.route }}</td><td>{{ m.scheduled_at }}</td>
-      <td>{% if m.given_at %}<span class="sev done">given {{ m.given_at[11:] }}</span>{% elif m.scheduled_at < demo_now.strftime('%Y-%m-%d %H:%M') %}<span class="sev high">due, not recorded</span>{% else %}<span class="sev low">scheduled</span>{% endif %}</td>
+      <td>{{ m.drug }}{% if m.high_alert %} · high alert{% endif %}</td><td>{{ m.dose }} {{ m.route }}</td><td>{{ m.scheduled_at }}</td>
+      <td>{% if m.given_at %}<span class="sev done">given {{ m.given_at[11:] }}</span>{% elif m.scheduled_at < demo_now.strftime('%Y-%m-%d %H:%M:%S') %}<span class="sev high">due, not recorded</span>{% else %}<span class="sev low">scheduled</span>{% endif %}</td>
       <td>{% if role == 'nurse' and not m.given_at %}
-        <form method="post" action="{{ url_for('administer', rx_id=m.id) }}" class="inline">
+        <form method="post" action="{{ url_for('administer', order_id=m.id) }}" class="inline">
           <label class="check"><input type="checkbox" name="confirm" value="yes" required> Identity and prescription checked</label>
           <button class="btn primary small">Record given</button></form>{% endif %}</td>
     </tr>{% else %}<tr><td colspan="5">No prescriptions.</td></tr>{% endfor %}
@@ -97,11 +97,11 @@
     {% else %}<tr><td colspan="4">No test orders.</td></tr>{% endfor %}</tbody></table></div>
 
   {% elif s == 'specimen_identity' %}
-    <dl class="kv"><dt>Full name</dt><dd>{{ p.full_name }}</dd><dt>Date of birth</dt><dd>{{ p.dob }}</dd><dt>MRN</dt><dd>{{ p.mrn }}</dd></dl>
+    <dl class="kv"><dt>Full name</dt><dd>{{ p.full_name }}</dd><dt>Date of birth</dt><dd>{{ p.dob }}</dd><dt>Hospital ID</dt><dd>{{ p.hospital_id }}</dd></dl>
 
   {% elif s == 'identity' %}
-    <dl class="kv"><dt>MRN</dt><dd>{{ p.mrn }}</dd><dt>Name</dt><dd>{{ p.full_name }}</dd><dt>Date of birth</dt><dd>{{ p.dob }}</dd>
-    <dt>Sex</dt><dd>{{ p.sex }}</dd><dt>Phone</dt><dd>{{ p.phone }}</dd><dt>Village</dt><dd>{{ p.village }}</dd></dl>
+    <dl class="kv"><dt>Hospital ID</dt><dd>{{ p.hospital_id }}</dd><dt>Name</dt><dd>{{ p.full_name }}</dd><dt>Date of birth</dt><dd>{{ p.dob }}</dd>
+    <dt>Sex</dt><dd>{{ p.sex }}</dd><dt>Phone</dt><dd>{{ p.phone }}</dd><dt>Phone</dt><dd>{{ p.phone }}</dd><dt>SHA number</dt><dd>{{ p.sha_number or 'Not recorded' }}</dd></dl>
 
   {% elif s == 'identity_flags' %}
     <ul class="list">{% for gp in d.identity_gaps %}
@@ -130,7 +130,7 @@
   {% elif s == 'care_plan' %}
     {% set cur = d.encounters[0] if d.encounters else None %}
     <p>You went home on {{ p.discharged_at }}.</p>
-    <p>{{ cur.care_plan if cur and cur.care_plan else 'Follow the instructions from your care team.' }}</p>
+    <p>{{ d.care_plan_text or (cur.care_plan if cur and cur.care_plan else 'Follow the instructions from your care team.') }}</p>
 
   {% elif s == 'results_notice' %}
     {% set pending = d.orders|selectattr('status', 'equalto', 'ordered')|list %}

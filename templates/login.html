@@ -3,15 +3,21 @@
 {% block content %}
 <section class="card narrow">
   <h1>Sign in</h1>
-  <p class="muted">Demo accounts only. Every demo PIN is <strong>1234</strong>.</p>
+  <p class="muted">Demo accounts only. Frozen staff PINs follow the team brief. Care Loop extra roles have their own PINs, listed below.</p>
   <form method="post" class="stack">
-    <label for="username">Account</label>
-    <select id="username" name="username">
-      {% for u in users %}<option value="{{ u.username }}">{{ u.display_name }} ({{ u.role }})</option>{% endfor %}
+    <label for="who">Account</label>
+    <select id="who" name="who">
+      <optgroup label="Hospital staff">
+      {% for u in staff %}<option value="{{ u.id }}">{{ u.name }} ({{ u.role }})</option>{% endfor %}
+      </optgroup>
+      <optgroup label="Care Loop extra roles">
+      {% for u in extra %}<option value="c:{{ u.id }}">{{ u.name }} ({{ u.role }})</option>{% endfor %}
+      </optgroup>
     </select>
     <label for="pin">PIN</label>
     <input id="pin" name="pin" type="password" inputmode="numeric" autocomplete="off" required>
     <button class="btn primary">Sign in</button>
   </form>
+  <p class="muted small">Nurse Wairimu 1111 · Nurse Odhiambo 2222 · Records Officer Patel 3333 · Dr Mutua 4444 · Lab Wafula 5555 · Coordinator Chebet 6666 · Jane Wambui Njeri (patient) 7777</p>
 </section>
 {% endblock %}

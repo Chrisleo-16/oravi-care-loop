@@ -1,6 +1,7 @@
 """Oravi Care Loop: Flask app for one hospital PC on a closed network.
 
 Decision-support and coordination demo. Not a medical device. Synthetic data only.
+Aligned with docs/BRIEF.md (frozen schema, matching, audit actions, /p/<hospital_id>).
 """
 import io
 import os
@@ -9,7 +10,8 @@ from functools import wraps
 
 import qrcode
 import qrcode.image.svg
-from flask import (Flask, abort, flash, g, redirect, render_template, request, session, url_for, Response)
+from flask import (Flask, abort, flash, g, redirect, render_template, request,
+                   session, url_for, Response)
 
 import care_loop
 import db as dbm
@@ -17,6 +19,7 @@ import matching
 import passport
 
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2}
+BASE_URL = os.environ.get("ORAVI_BASE_URL", "http://localhost:5000").rstrip("/")
 
 
 def create_app(db_path=None, testing=False):
@@ -36,11 +39,26 @@ def create_app(db_path=None, testing=False):
             conn.close()
 
     def current_user():
-        uid = session.get("uid")
-        if not uid:
+        key = session.get("uid")
+        if not key:
             return None
-        row = get_db().execute("SELECT * FROM staff WHERE id=?", (uid,)).fetchone()
-        return dict(row) if row else None
+        conn = get_db()
+        if isinstance(key, str) and key.startswith("c:"):
+            row = conn.execute("SELECT * FROM care_loop_staff WHERE id=?", (int(key[2:]),)).fetchone()
+            if not row:
+                return None
+            u = dict(row)
+            u["source"] = "care_loop_staff"
+            u["display_name"] = u["name"]
+            return u
+        row = conn.execute("SELECT * FROM staff WHERE id=?", (int(key),)).fetchone()
+        if not row:
+            return None
+        u = dict(row)
+        u["source"] = "staff"
+        u["display_name"] = u["name"]
+        u["patient_id"] = None
+        return u
 
     def login_required(*roles):
         def deco(fn):
@@ -50,7 +68,7 @@ def create_app(db_path=None, testing=False):
                 if not u:
                     return redirect(url_for("login", next=request.path))
                 if roles and u["role"] not in roles:
-                    dbm.audit(get_db(), u["username"], u["role"], "access_denied", None, request.path)
+                    dbm.audit(get_db(), _sid(u), "access_denied", None, request.path)
                     get_db().commit()
                     abort(403)
                 g.user = u
@@ -58,9 +76,51 @@ def create_app(db_path=None, testing=False):
             return inner
         return deco
 
+    def _sid(u=None):
+        u = u or getattr(g, "user", None)
+        if not u:
+            return None
+        return u["id"] if u.get("source") == "staff" else None
+
     def log(action, patient_id=None, detail=""):
-        dbm.audit(get_db(), g.user["username"], g.user["role"], action, patient_id, detail)
+        dbm.audit(get_db(), _sid(), action, patient_id, detail)
         get_db().commit()
+
+    def enrich(p):
+        """Build the passport view model from frozen + additive tables."""
+        conn = get_db()
+        p = dict(p)
+        adms = [dict(r) for r in conn.execute(
+            "SELECT * FROM admissions WHERE patient_id=? ORDER BY admitted_at", (p["id"],)).fetchall()]
+        p["full_name"] = dbm.display_name(p)
+        p["care_stage"] = dbm.care_stage(adms)
+        p["ward"], p["bed"] = dbm.current_location(adms)
+        p["admissions"] = adms
+        tok = conn.execute("SELECT token FROM passport_tokens WHERE patient_id=?", (p["id"],)).fetchone()
+        p["passport_token"] = tok["token"] if tok else None
+        al = conn.execute("SELECT substance, reaction FROM allergies WHERE patient_id=?", (p["id"],)).fetchall()
+        p["allergies"] = "; ".join(f"{a['substance']}" + (f" ({a['reaction']})" if a["reaction"] else "") for a in al)
+        p["diagnoses"] = [d["name"] for d in conn.execute(
+            "SELECT name FROM diagnoses WHERE patient_id=? AND active=1", (p["id"],)).fetchall()]
+        return p
+
+    def find_patient(code):
+        """Resolve a hospital_id, a /p/<hospital_id> URL, or an opaque token."""
+        raw = (code or "").strip()
+        if not raw:
+            return None
+        if "ORAVI:" in raw:
+            raw = raw.split("ORAVI:", 1)[-1].strip()
+        # A scanned URL: http://host/p/GNR-000107
+        if "/p/" in raw:
+            raw = raw.rstrip("/").split("/p/")[-1]
+        conn = get_db()
+        row = conn.execute("SELECT * FROM patients WHERE hospital_id=?", (raw,)).fetchone()
+        if row:
+            return dict(row)
+        tok = conn.execute("SELECT p.* FROM patients p JOIN passport_tokens t ON t.patient_id=p.id WHERE t.token=?",
+                           (raw,)).fetchone()
+        return dict(tok) if tok else None
 
     @app.context_processor
     def inject():
@@ -70,31 +130,43 @@ def create_app(db_path=None, testing=False):
         except Exception:
             clock = None
         return {"user": current_user(), "demo_now": clock, "RULES": care_loop.RULES,
-                "STAGE_LABEL": passport.STAGE_LABEL, "SECTION_TITLE": passport.SECTION_TITLE}
+                "STAGE_LABEL": passport.STAGE_LABEL, "SECTION_TITLE": passport.SECTION_TITLE,
+                "base_url": BASE_URL}
 
-    # ---------- auth ----------
+    # shortcut: PIN login for the demo; use hospital SSO/AD before going live
     @app.route("/login", methods=["GET", "POST"])
     def login():
         conn = get_db()
+        staff = [dict(r) for r in conn.execute("SELECT id,name,role FROM staff ORDER BY id")]
+        extra = [dict(r) for r in conn.execute("SELECT id,name,role FROM care_loop_staff ORDER BY id")]
         if request.method == "POST":
-            row = conn.execute("SELECT * FROM staff WHERE username=? AND pin=?",
-                               (request.form.get("username", ""), request.form.get("pin", ""))).fetchone()
+            who = request.form.get("who", "")
+            pin = request.form.get("pin", "")
+            row = source = None
+            if who.startswith("c:"):
+                row = conn.execute("SELECT * FROM care_loop_staff WHERE id=? AND pin=?",
+                                   (int(who[2:]), pin)).fetchone()
+                source = "care_loop_staff"
+            elif who:
+                row = conn.execute("SELECT * FROM staff WHERE id=? AND pin=?",
+                                   (int(who), pin)).fetchone()
+                source = "staff"
             if row:
                 session.clear()
-                session["uid"] = row["id"]
-                dbm.audit(conn, row["username"], row["role"], "login")
+                session["uid"] = f"c:{row['id']}" if source == "care_loop_staff" else row["id"]
+                sid = row["id"] if source == "staff" else None
+                dbm.audit(conn, sid, "login", None, f"actor={row['name']} role={row['role']}")
                 conn.commit()
                 nxt = request.args.get("next")
                 return redirect(nxt if nxt and nxt.startswith("/") else url_for("home"))
-            flash("Sign-in failed. Check the username and PIN.", "error")
-        users = conn.execute("SELECT username, display_name, role FROM staff ORDER BY id").fetchall()
-        return render_template("login.html", users=users)
+            flash("Sign-in failed. Check the account and PIN.", "error")
+        return render_template("login.html", staff=staff, extra=extra)
 
     @app.route("/logout", methods=["POST"])
     def logout():
         u = current_user()
         if u:
-            dbm.audit(get_db(), u["username"], u["role"], "logout")
+            dbm.audit(get_db(), _sid(u), "logout", None, f"actor={u['name']}")
             get_db().commit()
         session.clear()
         return redirect(url_for("login"))
@@ -103,35 +175,38 @@ def create_app(db_path=None, testing=False):
     @login_required()
     def home():
         if g.user["role"] == "patient":
-            p = get_db().execute("SELECT passport_token FROM patients WHERE id=?", (g.user["patient_id"],)).fetchone()
-            return redirect(url_for("passport_view", token=p["passport_token"]))
+            p = get_db().execute("SELECT hospital_id FROM patients WHERE id=?", (g.user["patient_id"],)).fetchone()
+            return redirect(url_for("passport_view", code=p["hospital_id"]))
         return redirect(url_for("care_loop_dashboard"))
 
-    # ---------- scan / passport ----------
     @app.route("/scan", methods=["GET", "POST"])
     @login_required("nurse", "doctor", "lab", "records", "coordinator")
     def scan():
         if request.method == "POST":
-            raw = request.form.get("code", "").strip()
-            tok = raw.split("ORAVI:", 1)[-1].strip()
-            row = get_db().execute("SELECT id FROM patients WHERE passport_token=?", (tok,)).fetchone()
-            if not row:
-                log("scan_unknown_code", None, "no match")
-                flash("No patient matches that code. Do not proceed; check the wristband.", "error")
+            p = find_patient(request.form.get("code", ""))
+            if not p:
+                log("scan", None, "no match")
+                flash("No patient with this ID. Do not proceed; check the wristband. You can also use search in oravi-app.", "error")
                 return redirect(url_for("scan"))
-            log("scan_wristband", row["id"])
-            return redirect(url_for("passport_view", token=tok))
+            scanned = session.get("scanned") or {}
+            scanned[p["hospital_id"]] = dbm.fmt(dbm.now(get_db()))
+            session["scanned"] = scanned
+            return redirect(url_for("passport_view", code=p["hospital_id"]))
         return render_template("scan.html")
 
-    @app.route("/qr/<token>.svg")
+    def _qr_payload(p):
+        # Team default: the QR encodes the hospital-ID URL, not medical data.
+        return f"{BASE_URL}/p/{p['hospital_id']}"
+
+    @app.route("/qr/<code>.svg")
     @login_required()
-    def qr_svg(token):
-        row = get_db().execute("SELECT id FROM patients WHERE passport_token=?", (token,)).fetchone()
-        if not row:
+    def qr_svg(code):
+        p = find_patient(code)
+        if not p:
             abort(404)
-        if g.user["role"] == "patient" and g.user["patient_id"] != row["id"]:
+        if g.user["role"] == "patient" and g.user["patient_id"] != p["id"]:
             abort(403)
-        img = qrcode.make("ORAVI:" + token, image_factory=qrcode.image.svg.SvgPathImage, box_size=8)
+        img = qrcode.make(_qr_payload(p), image_factory=qrcode.image.svg.SvgPathImage, box_size=8)
         buf = io.BytesIO()
         img.save(buf)
         return Response(buf.getvalue(), mimetype="image/svg+xml")
@@ -139,39 +214,77 @@ def create_app(db_path=None, testing=False):
     def load_passport(conn, p):
         pid = p["id"]
         q = lambda sql, *a: [dict(r) for r in conn.execute(sql, a).fetchall()]
+        meds = q("SELECT mo.*, (SELECT given_at FROM med_given g WHERE g.order_id=mo.id) AS given_at "
+                 "FROM med_orders mo WHERE patient_id=? ORDER BY next_due", pid)
+        orders = q("SELECT t.*, r.flag, r.value_text, r.resulted_at, rv.reviewed_at "
+                   "FROM tests t LEFT JOIN test_results r ON r.test_id=t.id "
+                   "LEFT JOIN test_reviews rv ON rv.test_id=t.id "
+                   "WHERE t.patient_id=? ORDER BY t.ordered_at DESC", pid)
+        for o in orders:
+            o["test_name"] = o["name"]
+            o["due_at"] = dbm.fmt(dbm.parse(o["ordered_at"]) + timedelta(minutes=int(o["expected_minutes"])))
+            o["result_id"] = o["id"] if (o.get("flag") or o["status"] in ("ready", "released")) else None
+        for m in meds:
+            m["scheduled_at"] = m["next_due"]
         return {
-            "encounters": q("SELECT * FROM encounters WHERE patient_id=? ORDER BY admitted_at DESC", pid),
-            "meds": q("SELECT rx.*, (SELECT administered_at FROM administrations a WHERE a.prescription_id=rx.id) AS given_at "
-                      "FROM prescriptions rx WHERE patient_id=? ORDER BY scheduled_at", pid),
-            "orders": q("SELECT o.*, r.id AS result_id, r.flag, r.value_text, r.resulted_at, r.reviewed_at "
-                        "FROM lab_orders o LEFT JOIN lab_results r ON r.order_id=o.id WHERE o.patient_id=? ORDER BY ordered_at DESC", pid),
+            "encounters": q("SELECT a.*, dp.care_plan FROM admissions a "
+                            "LEFT JOIN discharge_plans dp ON dp.admission_id=a.id "
+                            "WHERE a.patient_id=? ORDER BY a.admitted_at DESC", pid),
+            "meds": meds, "orders": orders,
             "followups": q("SELECT * FROM followups WHERE patient_id=? ORDER BY scheduled_at", pid),
             "checkins": q("SELECT * FROM checkins WHERE patient_id=? ORDER BY created_at DESC", pid),
             "gaps": q("SELECT * FROM care_gaps WHERE patient_id=? AND status!='resolved' ORDER BY opened_at", pid),
-            "identity_gaps": q("SELECT * FROM care_gaps WHERE rule='duplicate_identity' AND ref_key LIKE ? OR "
-                               "(rule='duplicate_identity' AND ref_key LIKE ?)", f"pair:{pid}-%", f"pair:%-{pid}"),
+            "identity_gaps": q("SELECT * FROM care_gaps WHERE rule='duplicate_identity' AND "
+                               "(ref_key LIKE ? OR ref_key LIKE ?)", f"pair:{pid}-%", f"pair:%-{pid}"),
+            "flags": q("SELECT * FROM flags WHERE patient_a=? OR patient_b=?", pid, pid),
         }
 
-    @app.route("/p/<token>")
-    @login_required()
-    def passport_view(token):
+    def open_passport(p, scanned=False):
         conn = get_db()
-        row = conn.execute("SELECT * FROM patients WHERE passport_token=?", (token,)).fetchone()
-        if not row:
-            abort(404)
-        p = dict(row)
+        p = enrich(p)
         if not passport.can_view(g.user, p):
             log("passport_denied", p["id"])
             abort(403)
         care_loop.reconcile(conn, dbm.now(conn))
         all_p = [dict(r) for r in conn.execute("SELECT * FROM patients").fetchall()]
-        look = matching.look_alikes(p, all_p) if g.user["role"] != "patient" else []
+        look = []
+        if g.user["role"] != "patient":
+            for m in matching.lookalikes_for(p, all_p):
+                other_id = m.b_id if m.a_id == p["id"] else m.a_id
+                other = enrich(next(x for x in all_p if x["id"] == other_id))
+                look.append(other)
         secs = passport.sections(g.user["role"], p["care_stage"])
         data = load_passport(conn, p)
-        log("passport_view", p["id"], f"role={g.user['role']} stage={p['care_stage']} sections={','.join(secs)}")
-        return render_template("passport.html", p=p, secs=secs, d=data, look=look)
+        plans = [e for e in data["encounters"] if e.get("care_plan")]
+        data["care_plan_text"] = plans[0]["care_plan"] if plans else ""
+        if scanned:
+            log("scan", p["id"], p["hospital_id"])
+        log("view_patient", p["id"], f"role={g.user['role']} stage={p['care_stage']} sections={','.join(secs)}")
+        return render_template("passport.html", p=p, secs=secs, d=data, look=look, qr_payload=_qr_payload(p))
 
-    # ---------- clinical actions that satisfy expectations ----------
+    # merge: in oravi-app this route stores session['scanned'] and redirects to /patient/<hid>.
+    # This demo shows the dynamic passport directly so the Care Loop journey can be judged on its own.
+    @app.route("/p/<code>")
+    @login_required()
+    def passport_view(code):
+        p = find_patient(code)
+        if not p:
+            abort(404)
+        if g.user["role"] != "patient":
+            scanned = session.get("scanned") or {}
+            scanned[p["hospital_id"]] = dbm.fmt(dbm.now(get_db()))
+            session["scanned"] = scanned
+        return open_passport(p, scanned=True)
+
+    @app.route("/patient/<code>")
+    @login_required()
+    def patient_card(code):
+        """Alias used by oravi-app links. In this demo it is the dynamic passport."""
+        p = find_patient(code)
+        if not p:
+            abort(404)
+        return open_passport(p)
+
     def confirmed():
         if request.form.get("confirm") != "yes":
             flash("Please tick the confirmation box before saving.", "error")
@@ -179,57 +292,73 @@ def create_app(db_path=None, testing=False):
         return True
 
     def back_to(pid):
-        t = get_db().execute("SELECT passport_token FROM patients WHERE id=?", (pid,)).fetchone()
-        return redirect(url_for("passport_view", token=t["passport_token"]))
+        t = get_db().execute("SELECT hospital_id FROM patients WHERE id=?", (pid,)).fetchone()
+        return redirect(url_for("passport_view", code=t["hospital_id"]))
 
-    @app.route("/meds/<int:rx_id>/administer", methods=["POST"])
+    @app.route("/meds/<int:order_id>/administer", methods=["POST"])
     @login_required("nurse")
-    def administer(rx_id):
+    def administer(order_id):
         conn = get_db()
-        rx = conn.execute("SELECT * FROM prescriptions WHERE id=?", (rx_id,)).fetchone() or abort(404)
+        rx = conn.execute("SELECT * FROM med_orders WHERE id=?", (order_id,)).fetchone() or abort(404)
+        if g.user.get("source") != "staff":
+            flash("Only ward nurses on the frozen staff list can record a dose in this demo.", "error")
+            return back_to(rx["patient_id"])
         if confirmed():
-            if conn.execute("SELECT 1 FROM administrations WHERE prescription_id=?", (rx_id,)).fetchone():
+            if conn.execute("SELECT 1 FROM med_given WHERE order_id=?", (order_id,)).fetchone():
                 flash("Already recorded as administered. Nothing changed.", "error")
             else:
-                conn.execute("INSERT INTO administrations(prescription_id,administered_at,staff_id) VALUES(?,?,?)",
-                             (rx_id, dbm.fmt(dbm.now(conn)), g.user["id"]))
-                log("medication_administered", rx["patient_id"], f"rx {rx_id} {rx['drug']} {rx['dose']}")
+                # shortcut: Care Loop demo writes a confirmation row so med_given satisfies
+                # the frozen confirmation_id FK; use the identity-confirm and dose-gate flow
+                # in oravi-app before going live.
+                cur = conn.execute(
+                    "INSERT INTO confirmations(patient_id,staff_id,method,ok,at) VALUES(?,?,?,?,?)",
+                    (rx["patient_id"], g.user["id"], "patient_stated", 1, dbm.fmt(dbm.now(conn))))
+                conn.execute(
+                    "INSERT INTO med_given(order_id,staff_id,confirmation_id,given_at) VALUES(?,?,?,?)",
+                    (order_id, g.user["id"], cur.lastrowid, dbm.fmt(dbm.now(conn))))
+                log("give_dose", rx["patient_id"], f"order {order_id} {rx['drug']} {rx['dose']}")
                 flash("Administration recorded.", "ok")
         return back_to(rx["patient_id"])
 
-    @app.route("/results/<int:result_id>/review", methods=["POST"])
+    @app.route("/results/<int:test_id>/review", methods=["POST"])
     @login_required("doctor")
-    def review_result(result_id):
+    def review_result(test_id):
         conn = get_db()
-        r = conn.execute("SELECT r.*, o.patient_id FROM lab_results r JOIN lab_orders o ON o.id=r.order_id WHERE r.id=?",
-                         (result_id,)).fetchone() or abort(404)
+        t = conn.execute("SELECT * FROM tests WHERE id=?", (test_id,)).fetchone() or abort(404)
         if confirmed():
-            conn.execute("UPDATE lab_results SET reviewed_by=?, reviewed_at=? WHERE id=?",
-                         (g.user["id"], dbm.fmt(dbm.now(conn)), result_id))
-            log("result_reviewed", r["patient_id"], f"result {result_id}")
+            ts = dbm.fmt(dbm.now(conn))
+            conn.execute("INSERT INTO test_reviews(test_id,staff_id,reviewed_at) VALUES(?,?,?) "
+                         "ON CONFLICT(test_id) DO UPDATE SET staff_id=excluded.staff_id, reviewed_at=excluded.reviewed_at",
+                         (test_id, _sid(), ts))
+            conn.execute("UPDATE tests SET status='released', updated_at=? WHERE id=?", (ts, test_id))
+            log("result_reviewed", t["patient_id"], f"test {test_id}")
             flash("Result marked as reviewed.", "ok")
-        return back_to(r["patient_id"])
+        return back_to(t["patient_id"])
 
     @app.route("/patient/<int:pid>/stage", methods=["POST"])
     @login_required("doctor")
     def change_stage(pid):
         conn = get_db()
-        p = conn.execute("SELECT * FROM patients WHERE id=?", (pid,)).fetchone() or abort(404)
+        p = enrich(conn.execute("SELECT * FROM patients WHERE id=?", (pid,)).fetchone() or abort(404))
         new = request.form.get("stage")
         allowed = {"admitted": ["discharged"], "returned": ["discharged"], "discharged": ["returned"]}
-        if new not in allowed[p["care_stage"]]:
+        if new not in allowed.get(p["care_stage"], []):
             flash("That stage change is not allowed.", "error")
         elif confirmed():
             ts = dbm.fmt(dbm.now(conn))
             if new == "discharged":
                 plan = request.form.get("care_plan", "").strip() or "Follow the instructions from your care team."
-                conn.execute("UPDATE patients SET care_stage='discharged', discharged_at=?, ward=NULL, bed=NULL WHERE id=?", (ts, pid))
-                conn.execute("UPDATE encounters SET discharged_at=?, care_plan=? WHERE patient_id=? AND discharged_at IS NULL",
-                             (ts, plan, pid))
+                open_adm = conn.execute(
+                    "SELECT id FROM admissions WHERE patient_id=? AND discharged_at IS NULL ORDER BY admitted_at DESC",
+                    (pid,)).fetchone()
+                if open_adm:
+                    conn.execute("UPDATE admissions SET discharged_at=? WHERE id=?", (ts, open_adm["id"]))
+                    conn.execute("INSERT INTO discharge_plans(admission_id,care_plan,created_at) VALUES(?,?,?) "
+                                 "ON CONFLICT(admission_id) DO UPDATE SET care_plan=excluded.care_plan, created_at=excluded.created_at",
+                                 (open_adm["id"], plan, ts))
             else:
-                conn.execute("UPDATE patients SET care_stage='returned', discharged_at=NULL WHERE id=?", (pid,))
-                conn.execute("INSERT INTO encounters(patient_id,admitted_at,summary) VALUES(?,?,?)",
-                             (pid, ts, "Returned to hospital. Previous journey linked through the same passport."))
+                conn.execute("INSERT INTO admissions(patient_id,ward,bed,admitted_at) VALUES(?,?,?,?)",
+                             (pid, "W1", "1", ts))
             log("care_stage_changed", pid, f"{p['care_stage']} -> {new}")
             flash(f"Care stage changed to {passport.STAGE_LABEL[new].lower()}.", "ok")
         return back_to(pid)
@@ -249,7 +378,7 @@ def create_app(db_path=None, testing=False):
                 flash("Enter a clinic and a future date and time.", "error")
             else:
                 conn.execute("INSERT INTO followups(patient_id,clinic,scheduled_at,created_at) VALUES(?,?,?,?)",
-                             (pid, clinic, when, dbm.fmt(dbm.now(conn))))
+                             (pid, clinic, dbm.fmt(dbm.parse(when)), dbm.fmt(dbm.now(conn))))
                 log("followup_scheduled", pid, f"{clinic} {when}")
                 flash("Follow-up scheduled.", "ok")
         return back_to(pid)
@@ -269,7 +398,6 @@ def create_app(db_path=None, testing=False):
                   (" If you feel very unwell, go to the nearest health facility now." if feeling == "worse" else ""), "ok")
         return back_to(g.user["patient_id"])
 
-    # ---------- Care Loop dashboard ----------
     @app.route("/care-loop")
     @login_required("nurse", "doctor", "lab", "records", "coordinator")
     def care_loop_dashboard():
@@ -277,7 +405,7 @@ def create_app(db_path=None, testing=False):
         summary = care_loop.reconcile(conn, dbm.now(conn))
         owner = request.args.get("owner", "")
         status = request.args.get("status", "active")
-        sql = ("SELECT cg.*, p.full_name, p.mrn, p.passport_token, p.care_stage FROM care_gaps cg "
+        sql = ("SELECT cg.*, p.first_name, p.middle_name, p.last_name, p.hospital_id FROM care_gaps cg "
                "LEFT JOIN patients p ON p.id=cg.patient_id WHERE 1=1")
         args = []
         if status == "active":
@@ -290,6 +418,8 @@ def create_app(db_path=None, testing=False):
         gaps = [dict(r) for r in conn.execute(sql, args).fetchall()]
         now = dbm.now(conn)
         for gp in gaps:
+            gp["full_name"] = dbm.display_name(gp)
+            gp["mrn"] = gp["hospital_id"]
             age = now - dbm.parse(gp["due_at"] or gp["opened_at"])
             if age.total_seconds() < 0:
                 age = now - now
@@ -316,10 +446,15 @@ def create_app(db_path=None, testing=False):
     @login_required("nurse", "doctor", "lab", "records", "coordinator")
     def gap_detail(gap_id):
         conn = get_db()
-        gap = conn.execute("SELECT cg.*, p.full_name, p.mrn, p.passport_token FROM care_gaps cg "
-                           "LEFT JOIN patients p ON p.id=cg.patient_id WHERE cg.id=?", (gap_id,)).fetchone()
+        gap = conn.execute("SELECT cg.*, p.first_name, p.middle_name, p.last_name, p.hospital_id "
+                           "FROM care_gaps cg LEFT JOIN patients p ON p.id=cg.patient_id WHERE cg.id=?",
+                           (gap_id,)).fetchone()
         if not gap:
             abort(404)
+        gap = dict(gap)
+        gap["full_name"] = dbm.display_name(gap)
+        gap["mrn"] = gap["hospital_id"]
+        gap["passport_token"] = gap["hospital_id"]
         if request.method == "POST":
             try:
                 care_loop.act(conn, gap_id, request.form.get("action"), g.user, dbm.now(conn),
@@ -331,26 +466,42 @@ def create_app(db_path=None, testing=False):
                 flash(str(e), "error")
             return redirect(url_for("gap_detail", gap_id=gap_id))
         outreach = conn.execute("SELECT * FROM outreach_tasks WHERE gap_id=?", (gap_id,)).fetchall()
-        trail = conn.execute("SELECT * FROM audit_log WHERE detail LIKE ? ORDER BY id", (f"gap {gap_id} %",)).fetchall()
+        trail = conn.execute("SELECT a.*, s.name AS actor FROM audit a LEFT JOIN staff s ON s.id=a.staff_id "
+                             "WHERE a.detail LIKE ? OR a.detail LIKE ? ORDER BY a.id",
+                             (f"gap {gap_id} %", f"% gap {gap_id} %")).fetchall()
         log("gap_view", gap["patient_id"], f"gap {gap_id}")
         return render_template("gap.html", gap=gap, outreach=outreach, trail=trail,
                                can_act=care_loop.can_act(g.user["role"], gap))
 
-    # ---------- patients, audit, clock ----------
     @app.route("/patients")
     @login_required("nurse", "doctor", "lab", "records", "coordinator")
     def patients():
-        rows = get_db().execute("SELECT * FROM patients ORDER BY full_name, mrn").fetchall()
+        rows = []
+        for r in get_db().execute("SELECT * FROM patients ORDER BY last_name, first_name, hospital_id"):
+            rows.append(enrich(r))
         log("patient_list_view")
         return render_template("patients.html", patients=rows)
 
     @app.route("/audit")
     @login_required("nurse", "doctor", "lab", "records", "coordinator")
     def audit_view():
-        rows = get_db().execute("SELECT a.*, p.mrn FROM audit_log a LEFT JOIN patients p ON p.id=a.patient_id "
-                                "ORDER BY a.id DESC LIMIT 300").fetchall()
+        rows = get_db().execute(
+            "SELECT a.*, s.name AS actor, s.role AS role, p.hospital_id AS mrn FROM audit a "
+            "LEFT JOIN staff s ON s.id=a.staff_id "
+            "LEFT JOIN patients p ON p.id=a.patient_id ORDER BY a.id DESC LIMIT 300").fetchall()
+        # Extra-role actions have staff_id NULL; show the actor from detail when present.
+        out = []
+        for r in rows:
+            d = dict(r)
+            if not d["actor"] and d.get("detail") and "actor=" in d["detail"]:
+                d["actor"] = d["detail"].split("actor=", 1)[1].split()[0]
+                d["role"] = d["role"] or ""
+            elif not d["actor"]:
+                d["actor"] = "system"
+                d["role"] = d["role"] or "reconciler"
+            out.append(d)
         log("audit_view")
-        return render_template("audit.html", rows=rows)
+        return render_template("audit.html", rows=out)
 
     @app.route("/clock/advance", methods=["POST"])
     @login_required("nurse", "doctor", "lab", "records", "coordinator")

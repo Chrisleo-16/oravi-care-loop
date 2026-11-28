@@ -7,7 +7,7 @@
   <h1>{{ gap.title }}</h1>
   <p>{{ gap.detail }}</p>
   <dl class="kv">
-    <dt>Patient</dt><dd>{{ gap.full_name }} · {{ gap.mrn }} · <a href="{{ url_for('passport_view', token=gap.passport_token) }}">Open passport</a></dd>
+    <dt>Patient</dt><dd>{{ gap.full_name }} · {{ gap.mrn }} · <a href="{{ url_for('passport_view', code=gap.hospital_id) }}">Open passport</a></dd>
     <dt>Severity</dt><dd><span class="sev {{ 'done' if gap.status=='resolved' else gap.severity }}">{{ gap.severity }}</span></dd>
     <dt>Owner</dt><dd>{{ gap.owner_role }}</dd>
     <dt>Status</dt><dd>{{ gap.status }}{% if gap.resolution %} · {{ gap.resolution }}{% endif %}</dd>

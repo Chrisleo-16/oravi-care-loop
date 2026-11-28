@@ -1,3 +1,6 @@
 flask>=3.0
 qrcode>=7.4
+rapidfuzz>=3.0
+jellyfish>=1.0
+waitress>=3.0
 pytest>=8.0
