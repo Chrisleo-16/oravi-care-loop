@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Scan wristband · Oravi{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Scan the patient wristband</h1>
+  <p class="muted">A USB or Bluetooth scanner types the code into this field. The code is an opaque identifier and holds no medical information.
+  A bed code alone never identifies a patient for medication.</p>
+  <form method="post" class="stack">
+    <label for="code">Wristband code</label>
+    <input id="code" name="code" autofocus autocomplete="off" placeholder="ORAVI:…" required>
+    <button class="btn primary">Open passport</button>
+  </form>
+</section>
+{% endblock %}

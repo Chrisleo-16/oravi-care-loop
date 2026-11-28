@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Care loop · Oravi{% endblock %}
+{% block content %}
+<div class="headrow">
+  <div>
+    <h1>Care loop</h1>
+    <p class="muted">Things that were supposed to happen and have not happened yet. Every gap has an owner, a due time and a traceable resolution.</p>
+  </div>
+  <form method="post" action="{{ url_for('run_reconciler') }}"><button class="btn primary">Run Care Loop check</button></form>
+</div>
+
+<section aria-label="Rules" class="rules">
+  {% for key, r in RULES.items() %}
+  <a class="rule {% if counts.get(key) %}hasgap{% endif %}" href="#gaps">
+    <span class="count">{{ counts.get(key, 0) }}</span>
+    <span class="rname">{{ r.detects }}</span>
+    <span class="rresp">{{ r.response }} · owner: {{ r.owner }}</span>
+  </a>
+  {% endfor %}
+</section>
+
+<form class="filters" method="get">
+  <label for="owner">Owner</label>
+  <select id="owner" name="owner">
+    <option value="">All owners</option>
+    {% for o in ['nurse','doctor','lab','records','coordinator'] %}
+    <option value="{{ o }}" {% if owner==o %}selected{% endif %}>{{ o }} ({{ by_owner.get(o, 0) }})</option>{% endfor %}
+  </select>
+  <label for="status">Status</label>
+  <select id="status" name="status">
+    {% for s,l in [('active','Needs attention'),('resolved','Resolved'),('all','All')] %}
+    <option value="{{ s }}" {% if status==s %}selected{% endif %}>{{ l }}</option>{% endfor %}
+  </select>
+  <button class="btn">Apply</button>
+</form>
+
+<div class="tablewrap" id="gaps"><table>
+<thead><tr><th>Severity</th><th>Gap</th><th>Patient</th><th>Owner</th><th>Status</th><th>Overdue by</th><th>Due</th><th></th></tr></thead>
+<tbody>
+{% for gp in gaps %}
+<tr>
+  <td><span class="sev {{ 'done' if gp.status=='resolved' else gp.severity }}">{{ 'resolved' if gp.status=='resolved' else gp.severity }}</span></td>
+  <td><strong>{{ gp.title }}</strong><br><span class="muted small">{{ RULES[gp.rule].response }}</span></td>
+  <td>{{ gp.full_name }}<br><span class="muted small">{{ gp.mrn }}</span></td>
+  <td>{{ gp.owner_role }}</td>
+  <td>{{ gp.status }}{% if gp.resolution %} ({{ gp.resolution }}){% endif %}</td>
+  <td>{{ gp.age }}</td>
+  <td>{{ gp.due_at or '' }}</td>
+  <td><a class="btn small" href="{{ url_for('gap_detail', gap_id=gp.id) }}">Open gap</a></td>
+</tr>
+{% else %}
+<tr><td colspan="8">No gaps match this filter.</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endblock %}

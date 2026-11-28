@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Oravi care loop{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="{{ url_for('home') }}">Oravi <span>care loop</span></a>
+  {% if user %}
+  <nav aria-label="Main">
+    {% if user.role != 'patient' %}
+    <a href="{{ url_for('care_loop_dashboard') }}">Care loop</a>
+    <a href="{{ url_for('scan') }}">Scan wristband</a>
+    <a href="{{ url_for('patients') }}">Patients</a>
+    <a href="{{ url_for('audit_view') }}">Audit log</a>
+    {% endif %}
+  </nav>
+  <div class="who">
+    <span>{{ user.display_name }} · <strong>{{ user.role }}</strong></span>
+    <form method="post" action="{{ url_for('logout') }}"><button class="btn ghost">Sign out</button></form>
+  </div>
+  {% endif %}
+</header>
+{% if demo_now %}
+<div class="clockbar">
+  <span>Demo clock: <strong>{{ demo_now.strftime('%a %d %b %Y, %H:%M') }}</strong> (synthetic, Africa/Nairobi)</span>
+  {% if user and user.role != 'patient' %}
+  <form method="post" action="{{ url_for('advance_clock') }}"><input type="hidden" name="hours" value="4">
+    <button class="btn ghost small">Advance clock 4 hours</button></form>
+  {% endif %}
+</div>
+{% endif %}
+<main id="main">
+  {% with msgs = get_flashed_messages(with_categories=true) %}
+  {% for cat, m in msgs %}<div class="flash {{ cat }}" role="status">{{ m }}</div>{% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+<footer class="foot">
+  <p><strong>Decision-support and coordination demo.</strong> This is not a medical device and does not make a diagnosis.
+  All data is synthetic. Clinical decisions stay with qualified staff. Every view and action is written to the audit log.</p>
+</footer>
+</body>
+</html>
