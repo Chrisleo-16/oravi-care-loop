@@ -169,3 +169,27 @@ code { font-family:var(--mono); font-size:.88em; background:#f1eee8; padding:.1r
 }
 @media (prefers-reduced-motion:reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
 @media print { .topbar, footer, .noprint, .demo { display:none; } body { background:#fff; } .card { border:1px dashed #000; box-shadow:none; break-inside:avoid; } }
+
+/* ---------- camera scanner ---------- */
+.scanner { display:flex; flex-direction:column; gap:var(--s4); width:100%; }
+.scan-start { width:100%; min-height:3.5rem; font-size:1.15rem; }
+.scan-panel { display:flex; flex-direction:column; gap:var(--s3); }
+.scan-panel[hidden] { display:none; }
+.scan-stage { position:relative; width:100%; aspect-ratio:4/3; background:#111; border-radius:var(--radius); overflow:hidden; }
+.scan-video { width:100%; height:100%; object-fit:cover; display:block; background:#111; }
+.scan-frame { position:absolute; inset:14%; border:3px solid rgba(255,255,255,.92); border-radius:18px; box-shadow:0 0 0 9999px rgba(0,0,0,.35); pointer-events:none; }
+.scan-toolbar { display:flex; flex-wrap:wrap; gap:var(--s2); }
+.scan-toolbar button { flex:1 1 8rem; }
+.scan-msg { margin:0; color:var(--ink-soft); font-size:.95rem; }
+.scan-fallback { border-top:1px solid var(--line); padding-top:var(--s3); }
+.scan-fallback summary { cursor:pointer; font-weight:650; min-height:var(--touch); display:flex; align-items:center; color:var(--ink); }
+.scan-fallback summary:focus-visible { outline:3px solid var(--blue); outline-offset:2px; border-radius:4px; }
+.scan-fallback[open] summary { margin-bottom:var(--s3); }
+.scan-fallback .scan-input { width:100%; margin-top:var(--s2); font-size:1.15rem; }
+.scan-fallback button[type="submit"] { margin-top:var(--s3); }
+.dose-scan { margin:0; padding:var(--s3); background:var(--cream); border:1px solid var(--line); border-radius:var(--radius-sm); box-shadow:none; }
+.dose-scan .scan-start { min-height:var(--touch); font-size:1rem; }
+@media (prefers-reduced-motion:reduce) {
+  .scan-frame { box-shadow:0 0 0 9999px rgba(0,0,0,.28); }
+  .scan-video { scroll-behavior:auto; }
+}

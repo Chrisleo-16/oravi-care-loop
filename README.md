@@ -67,6 +67,20 @@ The audit trail records `ward_session_start`, every `ward_session_scan` (with th
 
 Screenshots are made by `scripts/screenshots.py` (needs `pip install playwright` and a Chromium or Chrome browser).
 
+### Camera scanner
+
+The scan box on Home, the bed page and the medication barcode field is a camera-first control: a large **Scan wristband** (or **Scan medication barcode**) button opens the device camera, with a framing guide, a close button and a torch toggle when the device supports it. Codes are decoded continuously. The browser's built-in `BarcodeDetector` is used when it is available; otherwise the vendored **jsQR** decoder in `static/jsQR.js` is used, so the scanner works with no internet access.
+
+On a successful decode, the same handler as the typed path is used: a full Oravi QR link (`/s/...`, `/bed/...`) is opened directly, and a hospital ID, bed code or other bare value is sent to `/scan`. Nurses still go through the ward session gate. **Type the code instead** remains as a small fallback.
+
+Browsers only allow camera access on HTTPS or on localhost. On a hospital LAN over plain HTTP the camera button will not start on a tablet. In that case:
+
+- use the tablet's own camera app to open the link in the QR code (the original design already supports this), or
+- type the hospital ID, bed code or pack barcode, or
+- serve Oravi over HTTPS, for example with a self-signed certificate on the ward computer (`python -m http` is not enough; a reverse proxy such as Caddy or nginx with a local certificate is a simple option).
+
+The public demonstration at https://oravi-care-loop.vercel.app is already HTTPS, so the camera button works there after the browser is given permission.
+
 ### Interface
 
 Server-rendered pages, one local stylesheet (`static/style.css`), about thirty lines of JavaScript for the countdown (`static/app.js`), the system font stack, and no CDN or web font, so it works on a closed network. The colours are named tokens at the top of the stylesheet: cream, ink, orange for actions and blue for information. Green, amber and red appear only for patient and care-gap state. Touch targets are at least 44 px, focus rings are always visible, nothing depends on hover, and motion stops when the device asks for reduced motion. It is designed for a tablet and works down to phone width.
@@ -151,7 +165,9 @@ Discharge changes the care stage. Pending results stay tracked, a follow-up gap 
 | `qr.py` | QR code generator |
 | `db.py` | Database schema, demo clock, audit trail |
 | `seed.py` | Fictional demonstration data |
-| `static/style.css`, `static/app.js` | Interface styles and the ward session countdown |
+| `static/style.css`, `static/app.js` | Interface styles, ward session countdown and camera scanner |
+| `static/jsQR.js` | Vendored QR decoder (jsQR, Apache-2.0) for offline camera scanning |
+| `NOTICE` | Third-party attribution |
 | `scripts/screenshots.py` | Renders the README screenshots |
 | `tests/test_oravi.py` | Tests, including a run through the real server and the ward session rules |
 
@@ -171,4 +187,4 @@ The demonstration database is still stored in `/tmp` on each instance and is see
 
 ## Licence
 
-MIT. See `LICENSE`.
+MIT. See `LICENSE`. The camera scanner vendors [jsQR](https://github.com/cozmo/jsQR) under the Apache License 2.0; see `NOTICE` and `static/jsQR.LICENSE`.

@@ -34,7 +34,8 @@ WARD_SESSION_S = 30 * 60  # a ward session lasts exactly this long from sign-in 
 SESSION_MAX_AGE = 12 * 3600  # signed session cookies older than this are rejected
 WARD_ROLES = ("nurse", "charge")
 CLOCK = time.time        # real clock for sessions; tests replace this to move time forward
-STATIC_FILES = {"style.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8"}
+STATIC_FILES = {"style.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8",
+                "jsQR.js": "application/javascript; charset=utf-8"}
 
 
 def session_secret():
@@ -392,6 +393,16 @@ def _span(minutes):
 
 # ---------------------------------------------------------------- server
 
+
+def form_fields(raw):
+    """Parse an application/x-www-form-urlencoded body. If a key is sent more than once, keep the last non-empty value."""
+    out = {}
+    for key, vals in urllib.parse.parse_qs(raw, keep_blank_values=True).items():
+        nonempty = [v for v in vals if (v or "").strip()]
+        out[key] = nonempty[-1] if nonempty else (vals[-1] if vals else "")
+    return out
+
+
 def security_headers():
     return [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"),
             ("Referrer-Policy", "same-origin"),
@@ -416,7 +427,7 @@ def respond(method, rawpath, headers, read_body):
         if length > 200000:
             return 413, "text/plain", "Too large", []
         raw = reader().decode("utf-8", "replace")
-        form = {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
+        form = form_fields(raw)
 
     cookie = http.cookies.SimpleCookie(headers.get("Cookie") or "")
     raw_sid = cookie["sid"].value if "sid" in cookie else ""
@@ -468,7 +479,11 @@ def wsgi(environ, start_response):
         if k.startswith("HTTP_"):
             headers[k[5:].replace("_", "-").title()] = v
     headers.setdefault("Host", environ.get("HTTP_HOST", ""))
+    if environ.get("CONTENT_TYPE"):
+        headers.setdefault("Content-Type", environ["CONTENT_TYPE"])
     length = int(environ.get("CONTENT_LENGTH") or 0)
+    if not length and environ.get("CONTENT_LENGTH"):
+        length = int(environ.get("CONTENT_LENGTH") or 0)
     rawpath = environ.get("PATH_INFO", "/") + ("?" + environ["QUERY_STRING"] if environ.get("QUERY_STRING") else "")
     status, ctype, body, extra = respond(environ["REQUEST_METHOD"], rawpath, headers,
                                          lambda: (length, lambda: environ["wsgi.input"].read(length)))

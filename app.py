@@ -209,9 +209,41 @@ def ward_end(req):
 
 # ================================================================ home
 
-def scan_box(req, label="Scan a wristband or bed code, or type a hospital ID"):
-    return form(req, "/scan", '<label>%s <input name="code" autofocus autocomplete="off" '
-                'placeholder="ORV-00281"></label><button>Open</button>' % esc(label), "card scanbox")
+def scan_value(req):
+    """Read a scanned or typed code from the form or the query. Accepts several field names so a value is not lost."""
+    for src in (req.form, req.query):
+        for key in ("scan", "code", "q"):
+            val = (src.get(key) or "").strip()
+            if val:
+                return val
+    return ""
+
+
+def scan_widget(req, action="/scan", input_name="scan", placeholder="ORV-00281",
+                camera_label="Scan wristband", typed_label="Hospital ID, bed code or passport link",
+                submit_label="Open", cls="card scanbox"):
+    """Reusable camera-first scanner. The typed field is a secondary fallback in the same form."""
+    inner = (
+        '<div class="scanner" data-scanner data-input="%s">'
+        '<button type="button" class="scan-start">%s</button>'
+        '<div class="scan-panel" hidden>'
+        '<div class="scan-stage"><video class="scan-video" playsinline muted autoplay></video>'
+        '<div class="scan-frame" aria-hidden="true"></div></div>'
+        '<div class="scan-toolbar">'
+        '<button type="button" class="scan-torch ghost" hidden>Turn torch on</button>'
+        '<button type="button" class="scan-close ghost">Close camera</button></div>'
+        '<p class="scan-msg" role="status"></p></div>'
+        '<details class="scan-fallback"><summary>Type the code instead</summary>'
+        '<label>%s <input class="scan-input" name="%s" autocomplete="off" placeholder="%s"></label>'
+        '<button type="submit">%s</button></details></div>'
+        % (esc(input_name), esc(camera_label), esc(typed_label), esc(input_name), esc(placeholder), esc(submit_label))
+    )
+    return form(req, action, inner, cls)
+
+
+def scan_box(req, label="Hospital ID, bed code or passport link", action="/scan",
+             camera_label="Scan wristband"):
+    return scan_widget(req, action=action, typed_label=label, camera_label=camera_label)
 
 
 def alerts_for(req, p, everyone):
@@ -293,9 +325,12 @@ def home(req):
     return page(req, "Home", body, wide=True)
 
 
+@route("GET", "/scan")
 @route("POST", "/scan")
 def scan(req):
-    code = req.f("code")
+    code = scan_value(req)
+    if not code:
+        raise actions.ActionError("Enter a hospital ID, bed code or scan a wristband.")
     m = re.search(r"/s/([\w-]+)", code)
     if m:
         return Redirect("/s/" + m.group(1))
@@ -447,9 +482,12 @@ def medication_card(req, p, can_give):
             state = chip("DUE", "amber" if late else "blue") + " " + when_rel(req, d["due_at"])
             act = ""
             if can_give and method:
-                act = form(req, "/dose/%d/give" % d["id"],
-                           '<input name="code" placeholder="Scan medication barcode" autocomplete="off" required> '
-                           '<button>Record administration</button>', "inline")
+                act = scan_widget(req, "/dose/%d/give" % d["id"],
+                                  input_name="code", placeholder="MED-PARA1G",
+                                  camera_label="Scan medication barcode",
+                                  typed_label="Medication pack barcode",
+                                  submit_label="Record administration",
+                                  cls="scanbox dose-scan")
                 act += form(req, "/dose/%d/hold" % d["id"],
                             '<input name="reason" placeholder="Reason not given" required> <button class="ghost">Hold dose</button>', "inline")
         elif d["status"] == "given":
@@ -726,7 +764,7 @@ def dose_give(req, did):
     d = req.con.execute("SELECT patient_id FROM doses WHERE id=?", (did,)).fetchone()
     if not d:
         raise actions.ActionError("Dose not found.")
-    actions.administer(req.con, req.user, int(did), req.f("code"), req.id_method(d["patient_id"]))
+    actions.administer(req.con, req.user, int(did), scan_value(req) or req.f("code"), req.id_method(d["patient_id"]))
     req.flash("Administration recorded. Barcode matched the prescription.")
     return Redirect(req.referer)
 

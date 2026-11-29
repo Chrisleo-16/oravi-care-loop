@@ -1,0 +1,11 @@
+Oravi
+Copyright (c) 2026 The Oravi team
+
+This product includes the following third-party software:
+
+jsQR
+Copyright (c) Cosmo Wolfe and contributors
+https://github.com/cozmo/jsQR
+Licensed under the Apache License, Version 2.0.
+A copy of the license is in static/jsQR.LICENSE.
+The library is vendored at static/jsQR.js (upstream dist, commit 8e6a036beafa7053dd44b1b76ac578d22b1b3311) so the wristband camera scanner works on a closed hospital network with no internet access.

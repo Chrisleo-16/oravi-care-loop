@@ -649,5 +649,69 @@ class SignedSession(Http):
 
 
 
+
+class ScanForm(Http):
+    """The home and bed scan forms, including an empty value and a full QR URL."""
+
+    def test_form_fields_keeps_the_last_nonempty_value(self):
+        fields = web.form_fields("csrf=abc&code=&code=ORV-00281&scan=")
+        self.assertEqual(fields["code"], "ORV-00281")
+        self.assertEqual(fields["csrf"], "abc")
+        self.assertEqual(fields.get("scan"), "")
+
+    def test_typed_scan_form_goes_through_the_ward_gate(self):
+        b = self.login("1111")
+        _, html = self.post(b, "/scan", referer="/", code="ORV-00281")
+        self.assertNotIn('matches ""', html)
+        self.assertNotIn("No patient or bed matches", html)
+        self.assertIn("Start ward session", html)
+        self.assertIn("Ward B", html)
+        self.assertIn('name="staff_id"', html)
+
+    def test_bed_code_and_qr_url_and_get_and_scan_field(self):
+        b = self.login("1111")
+        _, html = self.post(b, "/scan", referer="/", code="BED-B-06")
+        self.assertIn("Start ward session", html)
+        self.assertIn("Ward B", html)
+        t = self.token("ORV-00281")
+        _, html = self.post(b, "/scan", referer="/",
+                            code="%s/s/%s" % (self.base, t))
+        self.assertIn("Start ward session", html)
+        _, html = self.get(b, "/scan?scan=ORV-00281")
+        self.assertIn("Start ward session", html)
+        _, html = self.post(b, "/scan", referer="/", scan="ORV-00281")
+        self.assertIn("Start ward session", html)
+
+    def test_empty_scan_has_a_clear_message(self):
+        b = self.login("1111")
+        _, html = self.post(b, "/scan", referer="/", code="")
+        self.assertIn("Enter a hospital ID, bed code or scan a wristband", html)
+        self.assertNotIn('matches ""', html)
+
+    def test_after_ward_session_typed_id_opens_the_patient(self):
+        b = self.login("1111")
+        t = self.token("ORV-00281")
+        self.start_ward(b, "RN-1001", "1111", "/s/" + t)
+        _, html = self.post(b, "/scan", referer="/", code="ORV-00281")
+        self.assertIn("Jane Mwangi", html)
+        self.assertNotIn('name="staff_id"', html)
+
+    def test_home_and_bed_pages_offer_the_camera_scanner(self):
+        b = self.login("1111")
+        _, html = self.get(b, "/")
+        self.assertIn("Scan wristband", html)
+        self.assertIn("data-scanner", html)
+        self.assertIn("Type the code instead", html)
+        self.assertIn("/static/app.js", html)
+        self.start_ward(b, "RN-1001", "1111", "/bed/BED-B-06")
+        _, html = self.get(b, "/bed/BED-B-06")
+        self.assertIn("Scan wristband", html)
+        self.assertIn("Type the code instead", html)
+        _, js = self.get(b, "/static/jsQR.js")
+        self.assertIn("jsQR", js)
+        self.assertGreater(len(js), 1000)
+
+
+
 if __name__ == "__main__":
     unittest.main()
