@@ -9,6 +9,13 @@ sys.path.insert(0, ROOT)
 # Vercel only allows writes under /tmp. The path must be set before db.py is imported.
 os.environ.setdefault("ORAVI_DB", "/tmp/oravi.db")
 
+# The Vercel connector cannot set environment variables, so when ORAVI_SECRET is missing we derive
+# a stable per-project value. Set ORAVI_SECRET in the Vercel project settings to override it.
+if not os.environ.get("ORAVI_SECRET"):
+    import hashlib
+    seed_text = "oravi-demo|" + os.environ.get("VERCEL_PROJECT_ID", "local") + "|" + os.environ.get("VERCEL_TEAM_ID", "")
+    os.environ["ORAVI_SECRET"] = hashlib.sha256(seed_text.encode()).hexdigest()
+
 import db as dbm  # noqa: E402
 import seed as seed_module  # noqa: E402
 
