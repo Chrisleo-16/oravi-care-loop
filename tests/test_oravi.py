@@ -292,13 +292,76 @@ class Http(Base):
     def browser(self):
         return urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-    def get(self, b, path):
+    def get(self, b, path, confirm=True):
+        """Fetch a page. By default the "right patient" check is confirmed, as a member of staff would."""
         self.con.commit()
         try:
             r = b.open(self.base + path)
-            return r.status, r.read().decode()
+            status, html = r.status, r.read().decode()
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode()
+        m = re.search(r'action="(/p/[\w-]+/confirm)"', html) if confirm else None
+        if m:
+            csrf = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+            r = b.open(urllib.request.Request(self.base + m.group(1), urllib.parse.urlencode({"csrf": csrf}).encode()))
+            status, html = r.status, r.read().decode()
+        return status, html
+
+    def test_record_stays_closed_until_staff_confirm_the_patient(self):
+        t = self.token("ORV-00281")                       # Jane Mwangi: penicillin allergy, DVT, enoxaparin
+        for pin in ("3333", "4444", "5555", "6666"):
+            b = self.login(pin)
+            _, html = self.get(b, "/p/" + t, confirm=False)
+            self.assertIn("This is the right patient", html, pin)
+            for word in ("Jane Mwangi", "ORV-00281", "1990-10-10"):
+                self.assertIn(word, html, pin)
+            for secret in ("Penicillin", "Deep vein", "Enoxaparin", "Paracetamol", "0700 000 112", "Medication round",
+                           "Clinical summary", "Registration details", "Discharge patient"):
+                self.assertNotIn(secret, html, "%s leaked to %s before confirmation" % (secret, pin))
+            _, html = self.get(b, "/p/" + t, confirm=False)      # asking again changes nothing
+            self.assertIn("This is the right patient", html)
+        b = self.login("3333")
+        _, html = self.get(b, "/p/" + t)
+        self.assertIn("Clinical summary", html)
+        self.assertIn("Penicillin", html)
+        _, html = self.get(b, "/p/" + self.token("ORV-00279"), confirm=False)   # confirming Jane does not open Brian
+        self.assertIn("This is the right patient", html)
+        self.assertNotIn("Clinical summary", html)
+        acts = [r["action"] for r in self.con.execute(
+            "SELECT action FROM audit WHERE actor='Dr Mutua' AND patient_id=(SELECT id FROM patients WHERE token=?) ORDER BY id", (t,))]
+        self.assertEqual(acts[-3:], ["patient_check_shown", "patient_confirmed", "view_passport"])
+
+    def test_check_screen_warns_about_the_other_mary_wanjiku(self):
+        b = self.login("3333")
+        _, html = self.get(b, "/p/" + self.token("ORV-00270"), confirm=False)
+        self.assertIn("SIMILAR NAME", html)
+        self.assertIn("ORV-00271", html)
+        self.assertIn("1961-09-02", html)
+        self.assertNotIn("pneumonia", html)
+
+    def test_confirmation_expires_and_is_not_inherited_by_the_next_person(self):
+        t = self.token("ORV-00281")
+        b = self.login("3333")
+        self.get(b, "/p/" + t)
+        real = web.CLOCK
+        try:
+            web.CLOCK = lambda: real() + web.CONFIRM_VALID_S + 1
+            _, html = self.get(b, "/p/" + t, confirm=False)
+            self.assertIn("This is the right patient", html)
+        finally:
+            web.CLOCK = real
+        self.get(b, "/p/" + t)
+        self.post(b, "/login", referer="/login", pin="4444")     # the laboratory signs in on the same browser
+        _, html = self.get(b, "/p/" + t, confirm=False)
+        self.assertIn("This is the right patient", html)
+        self.assertNotIn("Laboratory view", html)
+
+    def test_confirm_needs_a_signed_in_member_of_staff(self):
+        t = self.token("ORV-00281")
+        b = self.browser()
+        _, html = self.post(b, "/p/%s/confirm" % t, referer="/p/" + t)
+        self.assertNotIn("Penicillin", html)
+        self.assertNotIn("Medication round", html)
 
     def post(self, b, path, referer="/", **fields):
         _, html = self.get(b, referer)

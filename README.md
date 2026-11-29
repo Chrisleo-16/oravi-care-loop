@@ -24,7 +24,7 @@ Open http://127.0.0.1:8765. To use tablets or phones on the same network, open t
 
 Run `python seed.py` again just before a demonstration. The seeded times are relative to the moment you run it.
 
-Tests: `python -m unittest discover -s tests -v` (50 tests, about 5 seconds).
+Tests: `python -m unittest discover -s tests -v` (94 tests, under a minute).
 
 ### Demonstration sign-ins
 
@@ -42,6 +42,14 @@ The staff ID is used with the PIN when a nurse starts a ward session (next secti
 Patient PINs: Jane Mwangi (ORV-00281) 1357, Lucy Nyambura (ORV-00278) 2468. A patient reaches their own view by scanning their code, or opening their passport link, and typing the PIN.
 
 ## What is built
+
+### Right patient first: no record opens until staff confirm who it is
+
+Whenever a member of staff opens a patient, from a scan, a typed hospital ID or a list, Oravi first shows a check screen with identifiers only: name, hospital ID, date of birth, sex and ward. If another patient has a similar name, the alert appears here with that patient's hospital ID and date of birth. No allergies, medication, results, diagnosis or phone number are shown.
+
+The record opens only when the member of staff presses **This is the right patient: open the record**. The confirmation belongs to that person and that patient, lasts 10 minutes (`CONFIRM_VALID_S` in `web.py`), and is dropped when someone else signs in. The audit trail records `patient_check_shown`, `patient_confirmed` and then `view_passport`.
+
+This is separate from the two-identifier check with the patient that a nurse completes before recording a dose. Lists still show names: the ward list, the laboratory worklist (test name and due time) and the doctor's results list (normal or abnormal, without the value).
 
 ### Ward session: a scan alone never opens a patient
 
@@ -135,8 +143,8 @@ Discharge changes the care stage. Pending results stay tracked, a follow-up gap 
 ## A two-minute walkthrough
 
 1. Sign in as **Sr Njeri (6666)** and open **Care loops, All open**. Six gaps are already visible, one escalated. Open one to show owner, expected outcome and trail.
-2. Sign in as **Nurse Wairimu (1111)**. Type `ORV-00281` in the scan box: Oravi asks for her staff ID `RN-1001` and PIN `1111` and starts a 30-minute ward session for Ward B. Confirm the two identifiers. Type `MED-AMOX500` for the paracetamol dose: refused. Type `MED-PARA1G`: recorded, and the loop closes.
-3. Sign in as **Dr Mutua (3333)**, open Jane Mwangi, order `CBC`. Sign in as **Lab Tech Achieng (4444)**: the worklist says FBC. Enter a result. Back as the doctor, acknowledge it.
+2. Sign in as **Nurse Wairimu (1111)**. Type `ORV-00281` in the scan box: Oravi asks for her staff ID `RN-1001` and PIN `1111` and starts a 30-minute ward session for Ward B. Press **This is the right patient** on the check screen, then confirm the two identifiers. Type `MED-AMOX500` for the paracetamol dose: refused. Type `MED-PARA1G`: recorded, and the loop closes.
+3. Sign in as **Dr Mutua (3333)**, open a Mary Wanjiku from the ward list to show the similar-name warning on the check screen, then open Jane Mwangi, confirm, and order `CBC`. Sign in as **Lab Tech Achieng (4444)**: the worklist says FBC. Enter a result. Back as the doctor, acknowledge it.
 4. As the doctor, discharge Jane with no follow-up date. A care coordination gap opens at once.
 5. Open Lucy Nyambura's passport, and under Patient access choose **Sign out and open the patient view**. Type PIN `2468` and answer **Worse**. Sign in as the doctor: the concern is at the top of the care loops.
 6. **Demo clock**: move forward 4 hours and watch unacknowledged loops escalate.

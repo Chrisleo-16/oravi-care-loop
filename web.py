@@ -30,6 +30,7 @@ SESSIONS = {}            # unused store; kept so older tests can still call .cle
 LOCK = threading.Lock()
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SCAN_VALID_S = 600       # a wristband scan and identity check stay valid for 10 minutes
+CONFIRM_VALID_S = 600    # "this is the right patient" keeps a record open for 10 minutes, then is asked again
 WARD_SESSION_S = 30 * 60  # a ward session lasts exactly this long from sign-in and is never extended
 SESSION_MAX_AGE = 12 * 3600  # signed session cookies older than this are rejected
 WARD_ROLES = ("nurse", "charge")
@@ -79,6 +80,10 @@ def compact_session(session):
         t = val if isinstance(val, (int, float)) else (val[0] if val else 0)
         if now - float(t) < SCAN_VALID_S:
             verified[str(key)] = float(t)
+    confirmed = {}
+    for key, val in (session.get("confirmed") or {}).items():
+        if isinstance(val, (int, float)) and now - float(val) < CONFIRM_VALID_S:
+            confirmed[str(key)] = float(val)
     pin_tries = {str(k): int(v) for k, v in (session.get("pin_tries") or {}).items() if v}
     out = {"csrf": session.get("csrf") or secrets.token_urlsafe(16),
            "iat": int(session.get("iat") or CLOCK())}
@@ -90,6 +95,8 @@ def compact_session(session):
         out["scanned"] = scanned
     if verified:
         out["verified"] = verified
+    if confirmed:
+        out["confirmed"] = confirmed
     if session.get("ward_session"):
         out["ward_session"] = session["ward_session"]
     if session.get("flash"):
@@ -235,6 +242,14 @@ class Req:
             db.audit(self.con, self.user, "ward_session_end", None, "%s, %s" % (ws["ward"], reason))
         elif ws and self.user and ws["uid"] == self.user["id"]:
             db.audit(self.con, self.user, "ward_session_expired", None, "%s, ended automatically" % ws["ward"])
+
+    # "Staff confirm who the patient is before a record shows": one confirmation per patient, per person
+    def confirm_patient(self, pid):
+        self.session.setdefault("confirmed", {})[str(pid)] = CLOCK()
+
+    def patient_confirmed(self, pid):
+        t = (self.session.get("confirmed") or {}).get(str(pid))
+        return bool(t) and CLOCK() - float(t) < CONFIRM_VALID_S
 
     def scan_method(self, pid):
         t = (self.session.get("scanned") or {}).get(str(pid))

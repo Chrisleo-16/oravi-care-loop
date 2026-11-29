@@ -28,6 +28,7 @@ try:
         pg.wait_for_selector("#staff_id")
         pg.screenshot(path=os.path.join(OUT, "01-id-and-pin-prompt.png"))
         pg.fill("#staff_id", "RN-1001"); pg.fill("#pin", "1111"); pg.click("button.block")
+        pg.click("text=This is the right patient")      # the record opens only after staff confirm the patient
         pg.wait_for_selector(".ward-chip")
         pg.screenshot(path=os.path.join(OUT, "02-patient-with-ward-session.png"), full_page=True)
         pg.goto(base + "/loops?view=all")

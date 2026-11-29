@@ -82,6 +82,9 @@ def login_post(req):
     req.session.pop("patient", None)
     if req.session.get("ward_session") and req.session["ward_session"]["uid"] != u["id"]:
         req.end_ward_session("another person signed in")
+    if req.session.get("uid") != u["id"]:      # checks made by one person never carry over to the next
+        for k in ("scanned", "verified", "confirmed"):
+            req.session.pop(k, None)
     req.session["uid"] = u["id"]
     db.audit(req.con, dict(u), "login")
     return Redirect(safe_next(req.f("next", "/")))
@@ -91,7 +94,7 @@ def login_post(req):
 def logout(req):
     if req.user:
         req.end_ward_session("signed out")
-    for k in ("uid", "patient", "scanned", "verified", "ward_session"):
+    for k in ("uid", "patient", "scanned", "verified", "confirmed", "ward_session"):
         req.session.pop(k, None)
     nxt = req.query.get("next")
     return Redirect(safe_next(nxt) if nxt else "/login")
@@ -186,7 +189,7 @@ def ward_start_post(req):
     u = dict(u)
     req.session.pop("id_tries", None)
     if req.session.get("uid") != u["id"]:
-        for k in ("scanned", "verified"):
+        for k in ("scanned", "verified", "confirmed"):
             req.session.pop(k, None)
         if req.session.get("ward_session"):
             req.end_ward_session("another person signed in")
@@ -294,7 +297,7 @@ def home(req):
                              "JOIN concepts c ON c.id=o.concept_id JOIN patients p ON p.id=o.patient_id "
                              "WHERE o.status='resulted' ORDER BY o.resulted_at").fetchall():
             rows.append([plink(o) + "<br><span class='muted'>%s</span>" % esc(o["hospital_id"]), esc(o["doctor_term"]),
-                         esc(o["result_value"]) + " " + chip(o["result_flag"].upper(), "red" if o["result_flag"] == "abnormal" else "green"),
+                         chip(o["result_flag"].upper(), "red" if o["result_flag"] == "abnormal" else "green"),
                          when_rel(req, o["resulted_at"]), '<a class="btn" href="/p/%s">Review</a>' % esc(o["token"])])
         body += '<div class="card"><h2>Results waiting for review</h2>%s</div>' % table(
             ["Patient", "Test", "Result", "Available since", ""], rows, "No results waiting.")
@@ -665,6 +668,47 @@ def patient_view(req, p):
     return page(req, "My care", body)
 
 
+def confirm_page(req, p):
+    """Shown before any record: identifiers only, so staff can check they have the right person.
+
+    No allergies, medication, results, diagnosis or phone number appear here. Similar-name alerts do,
+    because this is the moment they matter.
+    """
+    con = req.con
+    where = "%s · Bed %s" % (p["ward"], p["bed"]) if p["stage"] == "admitted" else \
+        ("Discharged " + when(p["discharged_at"]) if p["stage"] == "discharged" else "Not admitted")
+    h = '<div class="card passport"><div class="muted">CHECK THE PATIENT BEFORE THE RECORD OPENS</div>'
+    h += '<div class="big">%s</div>' % esc(pname(p))
+    h += '<dl><dt>Hospital ID</dt><dd><strong>%s</strong></dd><dt>Date of birth</dt><dd><strong>%s</strong> (age %s)</dd>' % (
+        esc(p["hospital_id"]), esc(p["dob"]), age(p["dob"], req.now))
+    h += '<dt>Sex</dt><dd>%s</dd><dt>Where</dt><dd>%s</dd></dl>' % (esc(p["sex"] or "not recorded"), esc(where))
+    alike = actions.lookalikes(con, p)
+    for m in alike:
+        o = m["other"]
+        h += ('<div class="stop">SIMILAR NAME. There is another patient called %s: %s, born %s, %s. '
+              'Check the hospital ID and date of birth, not the name.</div>' % (
+                  esc(pname(o)), esc(o["hospital_id"]), esc(o["dob"]),
+                  esc("%s bed %s" % (o["ward"], o["bed"]) if o["stage"] == "admitted" else o["stage"])))
+    if con.execute("SELECT 1 FROM identity_pairs WHERE decision IS NULL AND (a_id=? OR b_id=?)", (p["id"], p["id"])).fetchone():
+        h += ('<div class="warnline">IDENTITY UNDER REVIEW: this person may have a second record. '
+              'The records office has been asked to check. Nothing has been merged.</div>')
+    h += form(req, "/p/%s/confirm" % p["token"],
+              '<p>Compare these details with the wristband, the request form or what the patient tells you.</p>'
+              '<button class="block">This is the right patient: open the record</button>')
+    h += '<p><a href="/">Not this patient: go back</a></p></div>'
+    db.audit(con, req.user, "patient_check_shown", p["id"],
+             "identifiers only%s" % (", similar-name alert shown" if alike else ""))
+    return page(req, "Confirm the patient", h)
+
+
+@route("POST", r"/p/([\w-]+)/confirm", roles=STAFF)
+def confirm(req, token):
+    p = patient_by_token(req, token)
+    req.confirm_patient(p["id"])
+    db.audit(req.con, req.user, "patient_confirmed", p["id"], "staff confirmed the right patient before the record opened")
+    return Redirect("/p/" + token)
+
+
 @route("GET", r"/p/([\w-]+)", public=True)
 def passport(req, token):
     """One code, different experiences: what is shown depends on who is looking and on the care stage."""
@@ -684,6 +728,8 @@ def passport(req, token):
         return page(req, "Oravi patient passport", body)
 
     role = req.user["role"]
+    if not req.patient_confirmed(p["id"]):
+        return confirm_page(req, p)
     db.audit(con, req.user, "view_passport", p["id"], "%s view, %s stage" % (role, p["stage"]))
     body = header_card(req, p, role)
     if role in ("nurse", "charge"):
@@ -729,7 +775,7 @@ def patient_pin(req, token):
         db.audit(req.con, {"name": "Unknown", "role": "public"}, "patient_pin_failed", p["id"])
         raise actions.ActionError("That PIN is not right.")
     tries_map.pop(token, None)
-    for k in ("uid", "scanned", "verified", "ward_session"):
+    for k in ("uid", "scanned", "verified", "confirmed", "ward_session"):
         req.session.pop(k, None)
     req.session["patient"] = p["id"]
     return Redirect("/p/" + token)
