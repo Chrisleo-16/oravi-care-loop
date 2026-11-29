@@ -1,10 +1,7 @@
 __pycache__/
 *.pyc
-.venv/
-venv/
-instance/
-*.db
-.pytest_cache/
-wheels/
-.env
 oravi.db
+oravi.db-*
+.venv/
+.env
+.vercel

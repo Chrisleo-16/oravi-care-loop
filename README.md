@@ -1,249 +1,170 @@
-# Oravi care loop: one patient, one identity, no lost care
+# Oravi
 
-**Oravi remembers what still needs to happen.** Every clinical action creates an expected outcome with an owner and a due time. A reconciler looks for the things that were supposed to happen and did not, and keeps each one visible until a person resolves it. A dynamic patient passport, opened from an opaque wristband QR code, shows each role only what it needs at the current care stage.
+**One patient. One identity. No lost care.**
 
-> Built for the Claude Impact Lab: Health overnight hackathon, Nairobi, by Chrisben Evans Leo and the Oravi team.
->
-> **Decision-support and coordination demo. Not a medical device. It does not make a diagnosis. All data is synthetic.**
+Oravi is a coordination layer that sits beside the hospital's record system. It gives every patient one digital identity, shows each member of staff the part of the record their job needs, and keeps every outstanding care obligation visible until a person resolves it.
 
----
+Most systems remember what happened. Oravi also remembers what still needs to happen.
 
-## Judge quick check
+All data in this repository is fictional.
 
-Five minutes, one laptop, no internet. Start the app (see [Quick start](#quick-start)), then open `http://localhost:5000`.
+Live demo: https://oravi-care-loop.vercel.app (sign in with a demonstration account below; the demonstration data resets when the host restarts). The earlier Flask prototype of the Care Loop Engine is kept on the `flask-prototype` branch.
 
-1. **Sign in as the nurse.** Choose `Nurse Wairimu (nurse)`, PIN `1111`. You land on the Care loop page.
-2. **Scan the Mohammed Ahmed HASSAN wristband.** Open `Scan wristband` and type `GNR-000107` (or paste `http://localhost:5000/p/GNR-000107`). A handheld scanner types the hospital ID or the URL and presses Enter.
-   *Look for:* a red **Look-alike warning** naming Mohamed Ahmed ALI (`GNR-000112`, Ward W1 bed 12). The two records stay separate. The medication round shows **Ceftriaxone 1 g IV, due, not recorded**.
-3. **Run the Care Loop check.** Open `Care loop` and press **Run Care Loop check**.
-   *Look for:* seven rule tiles, each with a count of at least 1: medication not recorded, result overdue, result not reviewed, discharged without a follow-up, missed appointment, worsening symptoms, possible duplicate identity.
-4. **Resolve one gap.** Press **Open gap** on the Ceftriaxone row, choose *Resolve with outcome*, type a note, tick the confirmation box and press **Resolve**.
-   *Look for:* "Saved and written to the audit log". Open `Audit log` and see `gap_resolve` with your note. Recording the dose instead writes the brief action `give_dose` and the reconciler closes the gap (`gap_auto_closed`).
-5. **Watch the passport change stage.** Sign out. Sign in as `Jane Wambui Njeri (demo patient)`, PIN `7777`. You see *Your hospital stay*. Sign out, sign in as `Dr Mutua`, PIN `4444`, open Jane (`GNR-002810` or `/p/GNR-002810`), write a discharge care plan, tick and press **Discharge patient**. Sign in as the patient again.
-   *Look for:* the stage strip now highlights **At home after discharge**, with a plain-language care plan and a **How are you feeling today?** check-in. Answer *Worse*, then sign in as the doctor: a new high-severity gap *Patient reports feeling worse* appears.
+## Run it
 
-Want to see time pass? **Advance clock 4 hours** moves the demo clock and the reconciler opens new gaps (for example, Jane discharged without a follow-up).
+You need Python 3.9 or newer. Nothing else: no packages to install, no internet, no build step.
 
-![Care loop dashboard](docs/screenshots/care-loop.png)
-![Passport, nurse view, look-alike warning](docs/screenshots/passport-nurse-mary.png)
+```
+cd oravi-app
+python seed.py
+python app.py
+```
 
----
+Open http://127.0.0.1:8765. To use tablets or phones on the same network, open the app on the server computer using its network address (for example http://192.168.1.20:8765) before printing wristbands, so the QR codes carry that address. You can also set it explicitly with the `ORAVI_BASE_URL` environment variable. `PORT` changes the port and `ORAVI_DB` changes the database file.
 
-## The problem
+Run `python seed.py` again just before a demonstration. The seeded times are relative to the moment you run it.
 
-Hospital systems are good at storing what happened. They are passive about what did not happen: a dose that was never recorded, a result nobody opened, a discharged patient with no follow-up, an appointment that was missed, a patient at home who is getting worse, or two records that may be the same person. Each of these is a lost obligation, and no one owns it until someone notices.
+Tests: `python -m unittest discover -s tests -v` (50 tests, about 5 seconds).
 
-Oravi does not replace the EHR. It is a coordination layer that turns each expected outcome into a tracked item with an owner and a traceable resolution.
+### Demonstration sign-ins
 
-## Demo story
+| Person | Role | Staff ID | PIN |
+|---|---|---|---|
+| Nurse Wairimu | Nurse, Ward B | RN-1001 | 1111 |
+| Nurse Odhiambo | Nurse, Ward A | RN-1002 | 2222 |
+| Dr Mutua | Doctor | DR-2001 | 3333 |
+| Lab Tech Achieng | Laboratory | LAB-3001 | 4444 |
+| Records Officer Patel | Records office | REC-4001 | 5555 |
+| Sr Njeri | Nurse in charge | RN-1000 | 6666 |
 
-Two patients with similar names, Mohammed Ahmed HASSAN (`GNR-000107`) and Mohamed Ahmed ALI (`GNR-000112`), are both on Ward 1. They get distinct passports and are never merged. The nurse scans the HASSAN wristband, sees a look-alike warning, and sees that Ceftriaxone was not recorded. The laboratory has not returned his full blood count. ALI has an abnormal HbA1c that the doctor has not reviewed, and a due insulin dose that is also unrecorded. Joseph Kariuki Njoroge went home yesterday with no follow-up. Lydia Atieno Were missed her clinic review, so Oravi drafts (and does not send) an outreach message. Samuel Mutua Kyalo checked in from home feeling worse. Eight planted duplicate pairs (including Mohamed Abdi Osman / Mohammed Abdi Osman) are flagged for records staff and are never merged. The Care Loop dashboard shows all of this on one screen, ranked by severity and age.
+The staff ID is used with the PIN when a nurse starts a ward session (next section).
 
-## Features
+Patient PINs: Jane Mwangi (ORV-00281) 1357, Lucy Nyambura (ORV-00278) 2468. A patient reaches their own view by scanning their code, or opening their passport link, and typing the PIN.
 
-**Care Loop Engine (all seven rules)**
+## What is built
 
-| Expected action | Oravi detects | Response | Owner | Demo timing rule |
+### Ward session: a scan alone never opens a patient
+
+A QR code can be photographed, copied or picked up from a bin, so scanning one is not proof of who is standing there. Oravi therefore asks the nurse to prove who she is before it shows anything.
+
+1. A nurse scans the wristband or bed code of the first patient in a ward. Oravi shows nothing about the patient and asks for her **staff ID and PIN**.
+2. When both match the same person, a **30-minute ward session** starts for that nurse and that ward. A chip in the top bar shows the ward name and the minutes left, with an **End ward session** button.
+3. While the session is active she can scan other beds and wristbands **in the same ward** without typing the PIN again.
+4. Scanning a patient in **another ward**, scanning after the 30 minutes have passed, or ending the session, brings the prompt back. Signing out also ends it.
+5. The window is **fixed**. It starts when she signs in and is never extended by scanning. The length is one constant, `WARD_SESSION_S` in `web.py`.
+
+The ward session replaces only the PIN. It does not replace the two-identifier check with the patient before a dose, and a bed code still never authorises a dose. A typed hospital ID follows the same rule as a scan. Doctors, laboratory staff and the records office keep their current sign-in, and patients keep their own PIN. After five wrong attempts in one browser session the prompt locks.
+
+The audit trail records `ward_session_start`, every `ward_session_scan` (with the minutes left), `ward_session_end` and `ward_session_expired`, plus `ward_prompt_failed` for wrong attempts. Expiry is written the first time the app notices it.
+
+![The staff ID and PIN prompt](docs/screenshots/01-id-and-pin-prompt.png)
+
+![A patient passport with the ward session chip](docs/screenshots/02-patient-with-ward-session.png)
+
+![The care loop board](docs/screenshots/03-care-loops.png)
+
+![The prompt on a phone](docs/screenshots/04-prompt-phone.png)
+
+Screenshots are made by `scripts/screenshots.py` (needs `pip install playwright` and a Chromium or Chrome browser).
+
+### Interface
+
+Server-rendered pages, one local stylesheet (`static/style.css`), about thirty lines of JavaScript for the countdown (`static/app.js`), the system font stack, and no CDN or web font, so it works on a closed network. The colours are named tokens at the top of the stylesheet: cream, ink, orange for actions and blue for information. Green, amber and red appear only for patient and care-gap state. Touch targets are at least 44 px, focus rings are always visible, nothing depends on hover, and motion stops when the device asks for reduced motion. It is designed for a tablet and works down to phone width.
+
+### Care Loop Engine
+
+Every clinical action creates an expectation with an owner, an expected outcome and a due time. Oravi tracks it until a named person completes, cancels or reschedules it, and escalates to the nurse in charge when nobody acknowledges it. Every step is kept in a trail.
+
+| Expected action | Oravi detects | Response | Owner | Unacknowledged for |
 |---|---|---|---|---|
-| Medication prescribed | Administration not recorded | Notify assigned nurse | nurse (assigned) | 60 minutes after scheduled time |
-| Test ordered | Result overdue | Notify responsible department | lab | after expected time; high after 4 hours |
-| Result available | Doctor has not reviewed it | Request acknowledgment | doctor (ordering) | 30 minutes if abnormal, 2 hours if normal |
-| Patient discharged | Follow-up not arranged | Flag care coordination gap | coordinator | 4 hours after discharge |
-| Follow-up scheduled | Patient missed appointment | Initiate outreach (draft only, never sent) | coordinator | 2 hours after appointment |
-| Patient reports worsening symptoms | New concern requires attention | Escalate to care team | doctor | immediately |
-| Two records may belong to one patient | Possible identity duplication | Request identity reconciliation (never merge) | records | score of 70 or more |
+| Medication prescribed | Administration not recorded (30 min after the dose time) | Notify assigned nurse | Nurses on the ward | 30 min, then escalates |
+| Test ordered | Result overdue (past the test's turnaround time) | Notify responsible department | Laboratory | 60 min |
+| Result available | Doctor has not reviewed it (60 min, 30 if abnormal) | Request acknowledgment | Ordering doctor | 60 min |
+| Patient discharged | Follow-up not arranged | Flag care coordination gap | Discharging doctor | 2 h |
+| Follow-up scheduled | Patient missed appointment (2 h after the time) | Initiate outreach | Nurses | 4 h |
+| Patient reports worsening symptoms | New concern requires attention | Escalate to care team | Discharging doctor | 30 min |
+| Two records potentially belong to one patient | Possible identity duplication | Request identity reconciliation | Records office | 24 h |
 
-The timing values are demo placeholders in `care_loop.py` and need clinical sign-off before any real use.
+The seed data starts with a live example of six of the seven. The seventh (a patient reporting that they feel worse) is one tap in the patient view of Lucy Nyambura.
 
-- **Expectations, then gaps.** `expectations` holds every expected outcome (open, met, cancelled). A `care_gap` is an expectation that was breached.
-- **Self-closing.** When the record shows the expectation was met (dose recorded, result reviewed, follow-up booked), the reconciler closes the gap with outcome `completed`.
-- **Staff actions, each confirmed and audited:** acknowledge, resolve (completed or cancelled, note required), reschedule (gap reopens if the new time passes), escalate (moves to the doctor, severity high).
-- **Care journey radar:** gaps by owner, status, severity and age.
-- **Reconciler runs** on every dashboard and passport load, from the **Run Care Loop check** button, and from the command line with `python reconcile.py`.
+"Notify" means the loop appears in the owner's Care loops list with a count in the header. There is no SMS or push message, because the app is built for a closed network.
 
-**Dynamic patient passport**
+### Dynamic patient passport
 
-The QR code holds `ORAVI:<opaque token>` and nothing else. The view is chosen by `passport.sections(role, stage)`:
+The QR code holds an opaque identifier and nothing else. What appears after a scan depends on who is signed in and on the patient's care stage.
 
-| Role | Admitted | At home after discharge | Returned |
-|---|---|---|---|
-| nurse | alerts, medication round, my tasks | alerts, at-home notice, follow-ups | alerts, previous journey, medication, tasks |
-| doctor | alerts, clinical summary, unreviewed results, medication, test orders, gaps | alerts, summary, unreviewed results, follow-ups, check-ins, gaps | adds previous journey |
-| lab | specimen identifiers, test orders | same | same |
-| records | identity, identity flags | same | same |
-| coordinator | alerts, gaps | follow-ups, check-ins, gaps | previous journey, follow-ups, gaps |
-| patient | your stay (plain language) | care plan, follow-ups, results notice, check-in | your stay, earlier visits |
-
-A patient can open only their own passport. Look-alike names trigger a warning at scan time.
-
-## Architecture
-
-```mermaid
-flowchart LR
-  subgraph Ward[Closed hospital network]
-    T[Tablet or ward PC browser] -->|scan /p/hospital_id| A[app.py<br/>Flask routes]
-  end
-  A -->|role and stage| P[passport.py<br/>sections role x stage]
-  A -->|on load and button| R[care_loop.py<br/>derive + apply]
-  CLI[reconcile.py] --> R
-  R -->|identity rule| M[matching.py<br/>brief section 6, flag never merge]
-  R --> DB[(oravi.db)]
-  A --> DB
-  FROZEN[schema.sql<br/>frozen brief section 5] --> DB
-  ADD[schema_care_loop.sql<br/>additive Care Loop tables] --> DB
-  A --> AU[audit table<br/>db.audit]
-  S[seed.py<br/>hero pair, traps, demo clock] --> DB
-  A --> TPL[templates/*.html<br/>static/style.css]
-```
-
-| File | Job |
-|---|---|
-| `app.py` | Flask app factory, routes, role checks, audit on every view and action |
-| `care_loop.py` | The seven rules. `derive()` is pure (snapshot and `now` in, expectations and gaps out). `apply()` writes and auto-closes, and upserts frozen `flags`. `act()` handles staff actions |
-| `passport.py` | Role and stage matrix for the dynamic passport, `can_view()` |
-| `matching.py` | Brief section 6 matcher (`compare`, `lookalikes_for`, `all_pairs`, `search`). Flags only, never merges |
-| `db.py` | SQLite connection, demo clock (`ORAVI_NOW` or settings table), `audit()` into the frozen `audit` table, care-stage helper derived from `admissions` |
-| `schema.sql` | Frozen copy of brief section 5. Do not alter |
-| `schema_care_loop.sql` | Additive tables only (see [Merging into oravi-app](#merging-into-oravi-app)) |
-| `seed.py` | Hero pair, 12 look-alike pairs, 8 duplicate pairs, plus Care Loop patients that trigger every rule. Demo clock 2026-11-29 08:30:00 |
-| `reconcile.py` | Command-line reconciler |
-
-### Routes
-
-| Route | Who | Purpose |
+| Viewer | Admitted | Discharged |
 |---|---|---|
-| `GET/POST /login`, `POST /logout` | all | demo sign-in |
-| `GET/POST /scan` | staff | wristband or hospital ID to passport |
-| `GET /p/<hospital_id>` | staff, own patient | dynamic passport (also accepts an opaque token). Writes audit `scan` and `view_patient` |
-| `GET /patient/<hospital_id>` | staff, own patient | same passport, so oravi-app card links work in this demo |
-| `GET /qr/<hospital_id>.svg` | signed in | offline QR (python `qrcode`, SVG). Encodes `{ORAVI_BASE_URL}/p/<hospital_id>` |
-| `GET /care-loop`, `POST /care-loop/run` | staff | radar dashboard and reconciler |
-| `GET/POST /gaps/<id>` | staff (owner, doctor, coordinator act) | gap detail, outreach draft, actions, trail |
-| `POST /meds/<id>/administer` | nurse | record a dose (writes frozen `confirmations` + `med_given`, audit `give_dose`) |
-| `POST /results/<id>/review` | doctor | acknowledge a result |
-| `POST /patient/<id>/stage` | doctor | discharge or record return |
-| `POST /patient/<id>/followup` | coordinator, doctor | schedule follow-up |
-| `POST /checkin` | patient | recovery check-in |
-| `GET /patients`, `GET /audit` | staff | patient list, audit log |
-| `POST /clock/advance` | staff | move the demo clock forward |
+| Nurse | Medication round, care loops, test status | Follow-up, check-ins, outreach |
+| Doctor | Clinical summary, results to review, prescribe, order, discharge | Results, check-in answers, arrange follow-up |
+| Laboratory | Identity and test orders only | Identity and test orders only |
+| Records office | Identity and registration only | Identity and registration only |
+| Patient | Ward, care team, test progress in plain words | Recovery journey, check-ins, appointment, released results |
+| Not signed in | Nothing about the patient | Nothing about the patient |
 
-## Quick start
+### Medication safety
 
-Python 3.10 or newer. No internet is needed after installing the packages in `requirements.txt` (`flask`, `qrcode`, `rapidfuzz`, `jellyfish`, `waitress`, `pytest`) (copy a wheel folder on a USB stick if the PC is offline: `pip download -r requirements.txt -d wheels`, then `pip install --no-index --find-links wheels -r requirements.txt`).
+A nurse scans the wristband, confirms two identifiers (name and date of birth) with the patient, then scans the medication pack. Oravi refuses to record the dose if the pack does not match the prescription, if the patient has a matching recorded allergy, if the dose is more than an hour early, or if the last dose was recorded less than half an interval ago. A bed code shows who the bed list says is there and never authorises a dose.
 
-**Windows (PowerShell)**
+### Clinical language engine
 
-```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-python seed.py
-python app.py
-```
+A doctor orders "CBC", the laboratory worklist shows "FBC", the patient sees "Full blood count", and all three are one order linked to one concept with a LOINC code. An unfamiliar term is held: Oravi suggests the closest known concept by local text similarity and a member of laboratory staff validates, corrects or rejects it. Try ordering "Hb A1" to see a suggestion that should not be accepted blindly.
 
-**Linux or macOS**
+### Identity
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python seed.py
-python app.py
-```
+Registration compares the new record with every existing one. Likely duplicates go to the records office as a care loop. Oravi never merges records: the decision is "same person, linked" or "different people", and both records are kept. Different people with similar names (the two Mary Wanjikus) are shown as a SIMILAR NAME alert wherever staff meet them.
 
-Open `http://localhost:5000`. Run `python reconcile.py` at any time to print the open gaps by rule. Run `python seed.py` again to reset the demo.
+### Continuity after discharge
 
-### Run on the ward LAN (tablets)
+Discharge changes the care stage. Pending results stay tracked, a follow-up gap is flagged if none was arranged, check-ins are scheduled for day 2 and day 5, and the patient has their own view.
 
-`app.py` binds to `0.0.0.0:5000`. Find the PC address (`ipconfig` on Windows, `ip addr` on Linux) and open `http://<pc-address>:5000` on the tablet. Allow port 5000 through the local firewall on the closed network only. Set `ORAVI_SECRET` to a long random value before anyone else connects. `ORAVI_PORT`, `ORAVI_HOST`, `ORAVI_DB` and `ORAVI_NOW` (format `YYYY-MM-DD HH:MM`) are optional.
+## A two-minute walkthrough
 
-### Vercel demo
+1. Sign in as **Sr Njeri (6666)** and open **Care loops, All open**. Six gaps are already visible, one escalated. Open one to show owner, expected outcome and trail.
+2. Sign in as **Nurse Wairimu (1111)**. Type `ORV-00281` in the scan box: Oravi asks for her staff ID `RN-1001` and PIN `1111` and starts a 30-minute ward session for Ward B. Confirm the two identifiers. Type `MED-AMOX500` for the paracetamol dose: refused. Type `MED-PARA1G`: recorded, and the loop closes.
+3. Sign in as **Dr Mutua (3333)**, open Jane Mwangi, order `CBC`. Sign in as **Lab Tech Achieng (4444)**: the worklist says FBC. Enter a result. Back as the doctor, acknowledge it.
+4. As the doctor, discharge Jane with no follow-up date. A care coordination gap opens at once.
+5. Open Lucy Nyambura's passport, and under Patient access choose **Sign out and open the patient view**. Type PIN `2468` and answer **Worse**. Sign in as the doctor: the concern is at the top of the care loops.
+6. **Demo clock**: move forward 4 hours and watch unacknowledged loops escalate.
 
-A hosted demo can run on Vercel from `app.py` and `vercel_boot.py` (no extra config file is needed). On a cold start the app creates and seeds the database at `/tmp/oravi.db` (set `ORAVI_DB` to change the path). Each serverless instance has its own copy, so the demo resets whenever an instance recycles, and actions taken on one instance may not appear on another. The hosted demo uses synthetic data only and must never hold real patient information. Set `ORAVI_SECRET` to a random value in the Vercel project settings.
+## What Oravi does not do
 
-## Roles and demo logins
+- It reports what was not **recorded**. It cannot see what happened at the bedside, so it does not prove a medicine was or was not given.
+- The barcode check compares a pack code with a prescription. It does not check the dose drawn up, the route used or the contents of the pack.
+- The allergy check is a simple name and group match on a small demonstration formulary. It is a prompt, and it will miss things.
+- LOINC codes and term mappings here are illustrative. The laboratory must validate them before any real use.
+- Name matching is tuned on a handful of fictional cases. It will produce false alarms and misses on real data, which is why a person always decides.
+- Ward sessions live in the server memory with the other sessions, so a restart ends them. PIN sign-in, the in-memory sessions and plain HTTP are demonstration shortcuts. A hospital would use its own staff sign-in and HTTPS.
+- The camera is not used inside the app. A phone or tablet camera opens the link in the QR code, and a handheld scanner types into the scan box.
+- Nothing has been clinically validated.
 
-Every account is fictional. Frozen staff (brief section 7) use the brief PINs. Lab, coordinator and patient accounts live in the additive `care_loop_staff` table, because `staff.role` only allows `nurse`, `records` and `doctor`.
+## Files
 
-| Account | Role | PIN | Try this |
-|---|---|---|---|
-| Nurse Wairimu | nurse | 1111 | scan `GNR-000107`, record Ceftriaxone |
-| Nurse Odhiambo | nurse | 2222 | second nurse on the ward |
-| Records Officer Patel | records | 3333 | reconcile planted duplicate flags |
-| Dr Mutua | doctor | 4444 | acknowledge HbA1c, discharge Jane, handle the worsening check-in |
-| Lab Wafula | lab | 5555 | see only test orders and specimen identifiers |
-| Coordinator Chebet | coordinator | 6666 | book follow-ups, read the outreach draft |
-| Jane Wambui Njeri | patient | 7777 | own passport only (`GNR-002810`), check in after discharge |
-
-Wristband codes for the seeded patients are listed on the `Patients` page. The hero wristband is `GNR-000107` (URL `/p/GNR-000107`).
-
-## Data and privacy
-
-- **Synthetic data only.** Names, dates, phone numbers (`0700 000 xxx`) and results are invented. Do not enter real patient data into this demo.
-- **The QR code carries no medical data.** The team default QR encodes only `{ORAVI_BASE_URL}/p/<hospital_id>`. Information is fetched only after a signed-in user with the right role asks for it. An opaque token is also stored in `passport_tokens` and is accepted at scan time, as a privacy improvement for later (a hospital ID in a URL can be guessed or reused if a wristband is discarded).
-- **Role-based access** on every route; a patient can see only their own passport. Denied attempts are audited.
-- **Audit everything.** Every sign-in, scan, passport view (with the sections shown), gap view, action and reconciler change is written to the frozen `audit` table.
-- **Never merge.** Possible duplicates are flagged for records staff. Oravi does not change or join identities.
-- **No messages are sent.** Missed-appointment outreach is a draft that contains no medical details.
-- **No cloud calls.** The app makes no network requests. No Claude API or other AI call is included in this build; if one is added later it must be optional, off by default, behind an environment flag, and must never receive real patient data.
-- **Kenya Data Protection Act, 2019.** A real deployment would process health data, which the Act treats as sensitive personal data. Before any pilot, the team would need a lawful basis and consent approach, a data protection impact assessment, data minimisation, retention rules, and registration with the Office of the Data Protection Commissioner as required. This demo does not claim compliance.
-
-## Tests
-
-```bash
-pip install pytest
-python -m pytest -q
-```
-
-64 tests cover each of the seven rules (opening, ownership, severity, auto-close), the purity of `derive()`, staff actions (confirmation, required notes, role limits, reschedule and reopen, escalation), every role and stage of the passport, the brief matching cases (hero look-alikes, planted duplicates, twins, mother and baby, common-surname rule, day-month swap), the accuracy floor on the seeded traps (duplicate recall 1.00, look-alike recall 1.00 in this seed), and the routes end to end with the Flask test client (look-alike warning on `/p/GNR-000107`, audit names `scan` / `view_patient` / `give_dose`, patient isolation, discharge changing the passport, a worsening check-in opening a gap).
-
-## Limitations and next steps
-
-Honest list. Nothing here has clinical validation.
-
-- TODO: timing thresholds in `care_loop.py` are placeholders and need clinical sign-off per ward.
-- TODO: demo PIN sign-in only. A pilot needs real accounts, hashed credentials, session timeouts and HTTPS on the LAN.
-- TODO: this demo seeds 44 synthetic patients (all planted traps plus Care Loop extras), not the brief's 300-patient mix. Re-run or extend `seed.py` when merging if the accuracy page needs the larger set.
-- TODO: `/p/<hospital_id>` shows the passport directly in this demo. In oravi-app it should keep storing `session["scanned"]` and redirect to the one-card summary; attach the passport as a linked view (see merging notes below).
-- TODO: recording a dose in this demo writes a confirmation row automatically so the frozen `med_given.confirmation_id` FK is satisfied. Use the identity-confirm and dose-gate flow in oravi-app before going live.
-- TODO: medication dual verification (scan patient, then scan medication) and the clinical language engine (CBC and FBC mapping) are out of scope here.
-- TODO: patient check-ins are web only. SMS or USSD needs a gateway and consent flow; outreach stays a draft.
-- TODO: notifications are dashboard items. There is no paging or push.
-- TODO: rescheduled gaps reopen only when the reconciler runs.
-- Not built on purpose: journey replay, intelligent handover, offline sync, cross-hospital passport, contradiction detection beyond the duplicate rule.
-
-
-## Merging into oravi-app
-
-This repo is meant to be copied into the team oravi-app, not to replace the ward list, search, registration, flags queue, accuracy page, wristband print-out or dose gate.
-
-**Do not copy `schema.sql` over a frozen file that already matches brief section 5.** If oravi-app already has that file, leave it alone. Copy `schema_care_loop.sql` and run it on the existing database (every statement is `CREATE TABLE IF NOT EXISTS`).
-
-**New tables to add** (`schema_care_loop.sql`): `settings`, `passport_tokens`, `care_loop_staff`, `discharge_plans`, `test_results`, `test_reviews`, `followups`, `checkins`, `expectations`, `care_gaps`, `outreach_tasks`.
-
-**Frozen tables used as-is, not altered:** `staff`, `patients`, `admissions`, `allergies`, `diagnoses`, `med_orders`, `confirmations`, `med_given`, `tests`, `flags`, `audit`, `ground_truth`.
-
-**Files to copy:** `care_loop.py`, `passport.py`, `reconcile.py`, `schema_care_loop.sql`, `templates/care_loop.html`, `templates/gap.html`, `templates/passport.html` (or fold those sections into the existing card), and the Care Loop tests under `tests/`. Merge `matching.py` only if oravi-app does not already implement brief section 6; the signatures here follow the brief. Merge `db.py` helpers (`audit`, demo clock, `care_stage`) carefully. Extend `app.py` with the Care Loop routes rather than replacing login, ward, scan, search or the dose gate.
-
-**Routes to add (or hook):**
-
-| Route | Notes when merging |
+| File | Purpose |
 |---|---|
-| `GET /care-loop`, `POST /care-loop/run` | New |
-| `GET/POST /gaps/<id>` | New |
-| `GET /p/<hospital_id>` | Already in oravi-app as scan-then-redirect. Keep that behaviour. After the redirect, link to the passport or render Care Loop sections on the card |
-| `GET /patient/<hospital_id>` | Already the one-card summary. Do not replace it with this demo's alias |
-| `GET /qr/<hospital_id>.svg` | Already in the wristband route; keep encoding `{ORAVI_BASE_URL}/p/<hospital_id>` |
-| `POST /meds/<id>/administer` | Prefer the existing `POST /patient/<hid>/give/<order_id>` dose gate |
-| `POST /results/<id>/review`, `POST /patient/<id>/stage`, `POST /patient/<id>/followup`, `POST /checkin` | New, additive |
-| `POST /clock/advance` | Demo only |
+| `app.py` | Pages and routes |
+| `web.py` | Small web layer: routing, sessions, form protection, page layout |
+| `careloop.py` | Care Loop Engine: the seven expectations, detection, escalation, resolution |
+| `actions.py` | Clinical actions; each creates and completes expectations |
+| `terms.py` | Clinical language engine and concept list |
+| `matching.py` | Identity matching (lookalike versus possible duplicate) |
+| `qr.py` | QR code generator |
+| `db.py` | Database schema, demo clock, audit trail |
+| `seed.py` | Fictional demonstration data |
+| `static/style.css`, `static/app.js` | Interface styles and the ward session countdown |
+| `scripts/screenshots.py` | Renders the README screenshots |
+| `tests/test_oravi.py` | Tests, including a run through the real server and the ward session rules |
 
-**Passport token trade-off.** The team decision is that the wristband QR and `/p/<hospital_id>` use the hospital ID, so a camera app can open the card with no extra software. That identifier is stable and guessable. `passport_tokens` is an optional opaque identifier (the QR would then encode a random token, not the hospital ID). Use it later if discarded wristbands or printed IDs become a concern. This demo accepts both.
+## Privacy and upkeep
 
-**Care stage** is derived from `admissions` (open stay = admitted; all stays closed = discharged; a previous closed stay plus an open stay = returned). No column is added to `patients`.
+Every view of a patient record and every action is written to the audit trail with the person's name (Audit, for the records office and the nurse in charge). The laboratory and the records office do not see medication or clinical notes. Patients see only results a doctor has released.
 
-**Audit.** Reuse the brief action names where they exist: `login`, `logout`, `scan`, `view_patient`, `give_dose`, `flag_review`. Care Loop-only actions (`gap_opened`, `gap_resolve`, `reconciler_run`, `checkin_submitted`, and others) are extra values in the same `audit.action` text column, which has no CHECK constraint.
+Running cost is one computer on the hospital network. The database is a single SQLite file, so a backup is a file copy.
+
+## Hosting
+
+`python app.py` runs the built-in server. `app.py` also exposes a WSGI callable named `app`, so a WSGI host such as Vercel can run it. On Vercel the database is seeded in `/tmp` on each cold start, so demonstration data resets when the instance restarts.
 
 ## Licence
 
-MIT, see `LICENSE`. Built at the Claude Impact Lab: Health hackathon, Nairobi.
+MIT. See `LICENSE`.
