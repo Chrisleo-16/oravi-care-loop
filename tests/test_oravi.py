@@ -563,5 +563,91 @@ class WardSession(Http):
         self.assertIn("Too many wrong attempts", html)
 
 
+
+class SignedSession(Http):
+    """Sessions live in a signed cookie, so a new process can continue the same walkthrough."""
+
+    def sid_cookie(self, opener):
+        jar = None
+        for h in opener.handlers:
+            if isinstance(h, urllib.request.HTTPCookieProcessor):
+                jar = h.cookiejar
+        for c in jar:
+            if c.name == "sid":
+                return c
+        return None
+
+    def test_tampered_cookie_is_rejected(self):
+        b = self.login("1111")
+        _, html = self.get(b, "/")
+        self.assertIn("Nurse Wairimu", html)
+        c = self.sid_cookie(b)
+        self.assertIsNotNone(c)
+        good = c.value
+        self.assertIsNotNone(web.decode_session(good))
+        tampered = good[:-4] + ("AAAA" if good[-4:] != "AAAA" else "BBBB")
+        self.assertIsNone(web.decode_session(tampered))
+        c.value = tampered
+        _, html = self.get(b, "/")
+        self.assertIn("Staff PIN", html)
+        self.assertNotIn("Sign out", html)
+        self.assertNotIn("Nurse Wairimu</strong>", html)
+
+    def test_session_survives_cleared_memory_between_requests(self):
+        b = self.login("1111")
+        web.reset_ephemeral_state()
+        web.SESSIONS.clear()
+        _, html = self.get(b, "/")
+        self.assertIn("Nurse Wairimu", html)
+        self.assertNotIn("Form expired", html)
+        # two further POSTs after memory is cleared, as a Vercel instance hop would
+        web.reset_ephemeral_state()
+        _, html = self.post(b, "/scan", referer="/", code="ORV-00281")
+        self.assertNotIn("Form expired", html)
+        self.assertIn("Start ward session", html)
+        web.reset_ephemeral_state()
+        t = self.token("ORV-00281")
+        _, html = self.start_ward(b, "RN-1001", "1111", "/s/" + t)
+        self.assertNotIn("Form expired", html)
+        self.assertIn("ward-chip", html)
+        self.assertIn("Jane Mwangi", html)
+        web.reset_ephemeral_state()
+        _, html = self.post(b, "/p/%s/verify" % t, referer="/p/" + t, name_ok="1", dob_ok="1")
+        self.assertNotIn("Form expired", html)
+        self.assertIn("Record administration", html)
+
+    def test_cookie_flags_and_https_secure(self):
+        b = self.browser()
+        class Bag(dict):
+            def get(self, k, default=None):
+                return dict.get(self, k, default)
+        headers = Bag({"Host": "oravi-care-loop.vercel.app", "X-Forwarded-Proto": "https", "Cookie": ""})
+        status, ctype, body, extra = web.respond("GET", "/login", headers, lambda: (0, lambda: b""))
+        self.assertEqual(status, 200)
+        cookie = " ".join(v for k, v in extra if k == "Set-Cookie")
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Lax", cookie)
+        self.assertIn("Secure", cookie)
+        self.assertIn("Path=/", cookie)
+        token = cookie.split("sid=", 1)[1].split(";", 1)[0]
+        self.assertIsNotNone(web.decode_session(token))
+        self.assertIsNone(web.decode_session(token[:-2] + "zz"))
+        # an issued-at in the far past is rejected
+        stale = {"csrf": "abcd", "iat": 1}
+        raw_token = web.encode_session(stale)
+        # encode_session resets iat if missing but keeps existing iat=1, then decode with real CLOCK rejects it
+        self.assertIsNone(web.decode_session(raw_token))
+
+    def test_seed_tokens_are_deterministic(self):
+        t1 = self.token("ORV-00281")
+        expected = __import__("seed").token_for("ORV-00281")
+        self.assertEqual(t1, expected)
+        seed.build(db.DB_PATH, quiet=True)
+        self.con = db.connect()
+        t2 = self.token("ORV-00281")
+        self.assertEqual(t1, t2)
+
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,9 @@ The seed replays a short history through the same actions the app uses (with the
 set in the past), so the Care Loop Engine starts with real, traceable examples of each gap.
 Run it again just before a demonstration: times are relative to the moment you run it.
 """
+import base64
 import datetime as dt
+import hashlib
 import os
 import sys
 
@@ -48,6 +50,13 @@ PATIENTS = [  # key, given, family, dob, sex, phone, diagnosis
     ("esther", "Esther", "Wambui", "1958-05-03", "F", "0700 000 111", "COPD"),
     ("jane", "Jane", "Mwangi", "1990-10-10", "F", "0700 000 112", "Deep vein thrombosis"),
 ]
+
+
+
+def token_for(hospital_id):
+    """Stable opaque passport token, so a fresh seed on another host still matches printed codes."""
+    raw = hashlib.sha256(("oravi-demo-token|" + hospital_id).encode()).digest()[:9]
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
 def build(path=None, quiet=False):
@@ -137,6 +146,8 @@ def build(path=None, quiet=False):
 
     db.set_setting(con, "clock_offset_min", 0)
     careloop.sweep(con)
+    for hid, pid in con.execute("SELECT hospital_id, id FROM patients"):
+        con.execute("UPDATE patients SET token=? WHERE id=?", (token_for(hid), pid))
     con.commit()
     if not quiet:
         c = careloop.counts(con)

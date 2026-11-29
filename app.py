@@ -8,6 +8,10 @@ import os
 
 if os.environ.get("VERCEL"):    # serverless: the only writable place is /tmp (set before db.py is imported)
     os.environ.setdefault("ORAVI_DB", "/tmp/oravi.db")
+    if not os.environ.get("ORAVI_SECRET"):
+        import hashlib
+        text = "oravi-demo|" + os.environ.get("VERCEL_PROJECT_ID", "") + "|" + os.environ.get("VERCEL_TEAM_ID", "")
+        os.environ["ORAVI_SECRET"] = hashlib.sha256(text.encode()).hexdigest()
 import re
 import sys
 import urllib.parse
@@ -677,14 +681,16 @@ def passport(req, token):
 @route("POST", r"/p/([\w-]+)/pin", public=True)
 def patient_pin(req, token):
     p = patient_by_token(req, token)
-    tries = PIN_TRIES.get(token, 0)
+    tries_map = req.session.setdefault("pin_tries", {})
+    tries = int(tries_map.get(token, 0))
     if tries >= 5:
         raise actions.ActionError("Too many wrong PINs. Ask a member of staff for help.")
     if req.f("pin") != p["portal_pin"]:
-        PIN_TRIES[token] = tries + 1
+        tries_map[token] = tries + 1
+        req.session["pin_tries"] = tries_map
         db.audit(req.con, {"name": "Unknown", "role": "public"}, "patient_pin_failed", p["id"])
         raise actions.ActionError("That PIN is not right.")
-    PIN_TRIES.pop(token, None)
+    tries_map.pop(token, None)
     for k in ("uid", "scanned", "verified", "ward_session"):
         req.session.pop(k, None)
     req.session["patient"] = p["id"]
@@ -710,7 +716,7 @@ def verify(req, token):
         raise actions.ActionError("Scan the wristband first.")
     if not (req.f("name_ok") and req.f("dob_ok")):
         raise actions.ActionError("Both identifiers must match. If either does not, stop and check you have the right patient.")
-    req.session.setdefault("verified", {})[p["id"]] = __import__("time").time()
+    req.session.setdefault("verified", {})[str(p["id"])] = __import__("time").time()
     db.audit(req.con, req.user, "identity_confirmed", p["id"], "name and date of birth, via " + req.scan_method(p["id"]))
     return Redirect("/p/" + token)
 

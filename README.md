@@ -163,7 +163,11 @@ Running cost is one computer on the hospital network. The database is a single S
 
 ## Hosting
 
-`python app.py` runs the built-in server. `app.py` also exposes a WSGI callable named `app`, so a WSGI host such as Vercel can run it. On Vercel the database is seeded in `/tmp` on each cold start, so demonstration data resets when the instance restarts.
+`python app.py` runs the built-in server. `app.py` also exposes a WSGI callable named `app`, so a WSGI host such as Vercel can run it.
+
+Staff sessions, the CSRF token, the ward session and the PIN lockout all travel in a signed cookie (HMAC-SHA256, HttpOnly, SameSite=Lax, and Secure on HTTPS). Forms therefore keep working when one request is handled by a different serverless instance. Set `ORAVI_SECRET` in the host's project settings; until you do, a value is derived from the Vercel project id.
+
+The demonstration database is still stored in `/tmp` on each instance and is seeded on a cold start. Seeded hospital IDs, passport tokens and staff accounts are deterministic, so printed codes and links match across instances. A recorded dose, an acknowledged loop or any other write is visible only on the instance that handled it. A short walkthrough may work if every request stays on one instance; if a later page is missing a change you just made, run the app locally (`python seed.py` then `python app.py`) for a reliable demonstration.
 
 ## Licence
 

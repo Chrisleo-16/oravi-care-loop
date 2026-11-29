@@ -3,10 +3,15 @@
 No framework and nothing to install, so the app runs on a closed hospital network from a
 plain Python download. One request is handled at a time (a lock), which is plenty for a ward.
 """
+import base64
+import binascii
 import datetime as dt
+import hashlib
+import hmac
 import html
 import http.cookies
 import http.server
+import json
 import os
 import re
 import secrets
@@ -21,14 +26,132 @@ import careloop
 import db
 
 ROUTES = []
-SESSIONS = {}
+SESSIONS = {}            # unused store; kept so older tests can still call .clear()
 LOCK = threading.Lock()
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 SCAN_VALID_S = 600       # a wristband scan and identity check stay valid for 10 minutes
 WARD_SESSION_S = 30 * 60  # a ward session lasts exactly this long from sign-in and is never extended
+SESSION_MAX_AGE = 12 * 3600  # signed session cookies older than this are rejected
 WARD_ROLES = ("nurse", "charge")
 CLOCK = time.time        # real clock for sessions; tests replace this to move time forward
 STATIC_FILES = {"style.css": "text/css; charset=utf-8", "app.js": "application/javascript; charset=utf-8"}
+
+
+def session_secret():
+    """ORAVI_SECRET, or the same derived fallback used on Vercel, or a local development default."""
+    secret = os.environ.get("ORAVI_SECRET")
+    if not secret:
+        if os.environ.get("VERCEL") or os.environ.get("VERCEL_PROJECT_ID"):
+            text = "oravi-demo|" + os.environ.get("VERCEL_PROJECT_ID", "") + "|" + os.environ.get("VERCEL_TEAM_ID", "")
+            secret = hashlib.sha256(text.encode()).hexdigest()
+        else:
+            secret = "dev-only-change-me"
+    return secret.encode("utf-8")
+
+
+def _b64e(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64d(text):
+    pad = "=" * ((4 - len(text) % 4) % 4)
+    return base64.urlsafe_b64decode(text.encode("ascii") + pad.encode("ascii"))
+
+
+def new_session():
+    return {"csrf": secrets.token_urlsafe(16), "iat": int(CLOCK())}
+
+
+def compact_session(session):
+    """Drop expired or empty fields so the cookie stays small."""
+    now = CLOCK()
+    scanned = {}
+    for key, val in (session.get("scanned") or {}).items():
+        try:
+            t, method = val[0], val[1]
+        except (TypeError, IndexError, KeyError):
+            continue
+        if now - float(t) < SCAN_VALID_S:
+            scanned[str(key)] = [float(t), method]
+    verified = {}
+    for key, val in (session.get("verified") or {}).items():
+        t = val if isinstance(val, (int, float)) else (val[0] if val else 0)
+        if now - float(t) < SCAN_VALID_S:
+            verified[str(key)] = float(t)
+    pin_tries = {str(k): int(v) for k, v in (session.get("pin_tries") or {}).items() if v}
+    out = {"csrf": session.get("csrf") or secrets.token_urlsafe(16),
+           "iat": int(session.get("iat") or CLOCK())}
+    if session.get("uid") is not None:
+        out["uid"] = session["uid"]
+    if session.get("patient") is not None:
+        out["patient"] = session["patient"]
+    if scanned:
+        out["scanned"] = scanned
+    if verified:
+        out["verified"] = verified
+    if session.get("ward_session"):
+        out["ward_session"] = session["ward_session"]
+    if session.get("flash"):
+        out["flash"] = [list(item) for item in session["flash"]]
+    if session.get("id_tries"):
+        out["id_tries"] = int(session["id_tries"])
+    if pin_tries:
+        out["pin_tries"] = pin_tries
+    session.clear()
+    session.update(out)
+    return session
+
+
+def encode_session(session):
+    compact_session(session)
+    raw = json.dumps(session, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    sig = hmac.new(session_secret(), raw, hashlib.sha256).digest()
+    return _b64e(raw) + "." + _b64e(sig)
+
+
+def decode_session(token):
+    """Return the session dict, or None if the cookie is missing, stale or has been tampered with."""
+    if not token or token.count(".") != 1:
+        return None
+    try:
+        raw_b64, sig_b64 = token.split(".", 1)
+        raw = _b64d(raw_b64)
+        expected = hmac.new(session_secret(), raw, hashlib.sha256).digest()
+        if not hmac.compare_digest(expected, _b64d(sig_b64)):
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict) or "csrf" not in data:
+            return None
+        iat = data.get("iat")
+        if not isinstance(iat, (int, float)):
+            return None
+        now = CLOCK()
+        if now - iat > SESSION_MAX_AGE or iat > now + 60:
+            return None
+        return data
+    except (ValueError, json.JSONDecodeError, TypeError, binascii.Error):
+        return None
+
+
+def reset_ephemeral_state():
+    """Clear leftover process-local state. Tests call this between requests to mimic a new serverless instance."""
+    SESSIONS.clear()
+
+
+def csrf_ok(session, token):
+    expected = session.get("csrf") or ""
+    got = token or ""
+    if not expected or len(expected) != len(got):
+        return False
+    return hmac.compare_digest(expected, got)
+
+
+def session_cookie(session, secure):
+    return ("Set-Cookie",
+            "sid=%s; HttpOnly; SameSite=Lax; Path=/; Max-Age=%d%s" % (
+                encode_session(session), SESSION_MAX_AGE, "; Secure" if secure else ""))
+
+
 
 
 def route(method, pattern, public=False, roles=None):
@@ -75,8 +198,9 @@ class Req:
 
     # wristband scan state lives in the session and uses the real clock, not the demo clock
     def mark_scanned(self, pid, method):
-        self.session.setdefault("scanned", {})[pid] = (time.time(), method)
-        self.session.setdefault("verified", {}).pop(pid, None)
+        self.session.setdefault("scanned", {})[str(pid)] = [time.time(), method]
+        self.session.setdefault("verified", {}).pop(str(pid), None)
+        self.session.get("verified", {}).pop(pid, None)
 
     # ward session: one nurse, one ward, a fixed window that starts at sign-in
     def ward_session(self):
@@ -112,14 +236,14 @@ class Req:
             db.audit(self.con, self.user, "ward_session_expired", None, "%s, ended automatically" % ws["ward"])
 
     def scan_method(self, pid):
-        t = self.session.get("scanned", {}).get(pid)
+        t = (self.session.get("scanned") or {}).get(str(pid))
         return t[1] if t and time.time() - t[0] < SCAN_VALID_S else None
 
     def id_method(self, pid):
         """How the patient was identified, or None if scan plus two-identifier check is not current."""
-        v = self.session.get("verified", {}).get(pid)
+        v = (self.session.get("verified") or {}).get(str(pid))
         m = self.scan_method(pid)
-        return m if m and v and time.time() - v < SCAN_VALID_S else None
+        return m if m and v and time.time() - float(v) < SCAN_VALID_S else None
 
 
 # ---------------------------------------------------------------- HTML helpers
@@ -295,15 +419,11 @@ def respond(method, rawpath, headers, read_body):
         form = {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
 
     cookie = http.cookies.SimpleCookie(headers.get("Cookie") or "")
-    sid = cookie["sid"].value if "sid" in cookie else None
+    raw_sid = cookie["sid"].value if "sid" in cookie else ""
+    session = decode_session(raw_sid) or new_session()
     extra = []
-    if sid not in SESSIONS:
-        sid = secrets.token_urlsafe(24)
-        SESSIONS[sid] = {"csrf": secrets.token_urlsafe(16)}
-        secure = "; Secure" if headers.get("X-Forwarded-Proto") == "https" else ""
-        extra.append(("Set-Cookie", "sid=%s; HttpOnly; SameSite=Lax; Path=/%s" % (sid, secure)))
-    session = SESSIONS[sid]
     scheme = (headers.get("X-Forwarded-Proto") or "http").split(",")[0].strip()
+    secure = scheme == "https"
     base_url = os.environ.get("ORAVI_BASE_URL") or "%s://%s" % (scheme, headers.get("X-Forwarded-Host") or headers.get("Host") or "localhost:8000")
     back = "/"
     ref = headers.get("Referer")
@@ -333,6 +453,7 @@ def respond(method, rawpath, headers, read_body):
         finally:
             con.close()
 
+    extra.append(session_cookie(session, secure))
     if isinstance(result, Redirect):
         return 303, "text/plain", "", extra + [("Location", result.url)]
     if isinstance(result, Raw):
@@ -393,7 +514,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     @staticmethod
     def _dispatch(req):
-        if req.method == "POST" and req.form.get("csrf") != req.session["csrf"]:
+        if req.method == "POST" and not csrf_ok(req.session, req.form.get("csrf")):
             return Raw("<h1>Form expired</h1><p><a href='/'>Go back and try again</a></p>", status=403)
         for method, rx, fn, public, roles in ROUTES:
             m = rx.match(req.path)
