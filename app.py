@@ -8,6 +8,7 @@ import os
 from datetime import timedelta
 from functools import wraps
 
+import vercel_boot  # noqa: F401  (no-op locally; prepares the demo database on Vercel)
 import qrcode
 import qrcode.image.svg
 from flask import (Flask, abort, flash, g, redirect, render_template, request,

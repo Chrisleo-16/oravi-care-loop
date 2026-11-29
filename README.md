@@ -159,7 +159,7 @@ Open `http://localhost:5000`. Run `python reconcile.py` at any time to print the
 
 ### Vercel demo
 
-A hosted demo can run on Vercel from `api/index.py` and `vercel.json`. On a cold start the app creates and seeds the database at `/tmp/oravi.db` (set `ORAVI_DB` to change the path). Each serverless instance has its own copy, so the demo resets whenever an instance recycles, and actions taken on one instance may not appear on another. The hosted demo uses synthetic data only and must never hold real patient information. Set `ORAVI_SECRET` to a random value in the Vercel project settings.
+A hosted demo can run on Vercel from `app.py` and `vercel_boot.py` (no extra config file is needed). On a cold start the app creates and seeds the database at `/tmp/oravi.db` (set `ORAVI_DB` to change the path). Each serverless instance has its own copy, so the demo resets whenever an instance recycles, and actions taken on one instance may not appear on another. The hosted demo uses synthetic data only and must never hold real patient information. Set `ORAVI_SECRET` to a random value in the Vercel project settings.
 
 ## Roles and demo logins
 
