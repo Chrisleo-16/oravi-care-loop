@@ -157,6 +157,10 @@ Open `http://localhost:5000`. Run `python reconcile.py` at any time to print the
 
 `app.py` binds to `0.0.0.0:5000`. Find the PC address (`ipconfig` on Windows, `ip addr` on Linux) and open `http://<pc-address>:5000` on the tablet. Allow port 5000 through the local firewall on the closed network only. Set `ORAVI_SECRET` to a long random value before anyone else connects. `ORAVI_PORT`, `ORAVI_HOST`, `ORAVI_DB` and `ORAVI_NOW` (format `YYYY-MM-DD HH:MM`) are optional.
 
+### Vercel demo
+
+A hosted demo can run on Vercel from `api/index.py` and `vercel.json`. On a cold start the app creates and seeds the database at `/tmp/oravi.db` (set `ORAVI_DB` to change the path). Each serverless instance has its own copy, so the demo resets whenever an instance recycles, and actions taken on one instance may not appear on another. The hosted demo uses synthetic data only and must never hold real patient information. Set `ORAVI_SECRET` to a random value in the Vercel project settings.
+
 ## Roles and demo logins
 
 Every account is fictional. Frozen staff (brief section 7) use the brief PINs. Lab, coordinator and patient accounts live in the additive `care_loop_staff` table, because `staff.role` only allows `nurse`, `records` and `doctor`.
